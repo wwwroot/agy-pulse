@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react'
 import { calculateInputSavingsUsd } from '../../shared/pricing.ts'
 import type {
+  ActivityItem,
   ConversationContextUsage,
   CostPricingOverrides,
   GoogleAiPlanId,
@@ -18,6 +19,7 @@ import {
 } from '../utils/format.ts'
 import { ContextWindowCard } from './ContextWindowCard.tsx'
 import { QuotaCard } from './QuotaCard.tsx'
+import { TurnUsageCard } from './TurnUsageCard.tsx'
 
 export interface OverviewViewProps {
   visible: boolean
@@ -30,11 +32,13 @@ export interface OverviewViewProps {
   refreshingQuotas: boolean
   onRefreshQuotas: () => void
   telemetry: TokenSavingsSummary
+  activities?: ActivityItem[]
   dedupEntryCount: number
   now: number
   onClearDedup: () => Promise<void>
   onExportSession: (format: 'markdown' | 'json') => Promise<void>
   onResetTelemetry: () => Promise<void>
+  onOpenTurnsTab?: () => void
 }
 
 interface MechanismMeta {
@@ -43,16 +47,16 @@ interface MechanismMeta {
 }
 
 const MECHANISMS: MechanismMeta[] = [
-  { key: 'read-dedup', label: 'Read deduplication' },
-  { key: 'outline-read', label: 'Outline reads' },
-  { key: 'symbol-read', label: 'Symbol reads' },
-  { key: 'batch-read', label: 'Batch file reads' },
-  { key: 'grep-progressive', label: 'Progressive grep' },
+  { key: 'read-dedup', label: 'Skipped re-reads' },
+  { key: 'outline-read', label: 'Code outlines' },
+  { key: 'symbol-read', label: 'Targeted symbols' },
+  { key: 'batch-read', label: 'Bundled reads' },
+  { key: 'grep-progressive', label: 'Smart search' },
   { key: 'git-compact', label: 'Compact git' },
-  { key: 'json-digest', label: 'JSON digest' },
-  { key: 'spillover', label: 'Spillover paging' },
-  { key: 'batch-mutate', label: 'Batch mutations' },
-  { key: 'native-doc', label: 'Document reads' },
+  { key: 'json-digest', label: 'JSON summary' },
+  { key: 'spillover', label: 'Large output trim' },
+  { key: 'batch-mutate', label: 'Bundled edits' },
+  { key: 'native-doc', label: 'Docs & tables' },
 ]
 
 export const OverviewView: React.FC<OverviewViewProps> = ({
@@ -66,11 +70,13 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   refreshingQuotas,
   onRefreshQuotas,
   telemetry,
+  activities,
   dedupEntryCount,
   now,
   onClearDedup,
   onExportSession,
   onResetTelemetry,
+  onOpenTurnsTab,
 }) => {
   const [busyAction, setBusyAction] = useState<string | null>(null)
 
@@ -225,7 +231,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </div>
 
         {scope === 'conversation' && (
-          <ContextWindowCard contextWindow={contextWindow} googleAiPlan={googleAiPlan} />
+          <>
+            <ContextWindowCard contextWindow={contextWindow} googleAiPlan={googleAiPlan} />
+            <TurnUsageCard
+              contextWindow={contextWindow}
+              activities={activities}
+              onOpenTurnsTab={onOpenTurnsTab}
+            />
+          </>
         )}
 
         <QuotaCard
@@ -235,146 +248,108 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           onRefresh={onRefreshQuotas}
         />
 
-        <div className={styles.summaryBlock}>
-          <div className={styles.summaryHero}>
-            <div className={styles.summaryFigureRow}>
-              <span
-                className={`${styles.summaryFigure} ${styles.tabular}`}
-                title={`${telemetry.estimatedTokensSaved.toLocaleString()} estimated tokens saved`}
-              >
-                {formatCompactNumber(telemetry.estimatedTokensSaved)}
-              </span>
-              <span className={styles.summaryUnit}>tokens saved</span>
-              {reductionPct > 0 && (
-                <span className={`${styles.summaryDelta} ${styles.tabular}`}>
-                  -{reductionPct}%
-                </span>
-              )}
-              {pulseSavings.usd > 0 && (
+        <div className={`${styles.summaryBlock} ${styles.savingsSplitCard}`}>
+          <div className={styles.savingsSplitLeft}>
+            <div className={styles.summaryHero}>
+              <div className={styles.summaryFigureRow}>
                 <span
-                  className={`${styles.summaryCostPill} ${styles.tabular}`}
+                  className={`${styles.summaryFigure} ${styles.tabular}`}
+                  title={`${telemetry.estimatedTokensSaved.toLocaleString()} estimated tokens saved`}
+                >
+                  {formatCompactNumber(telemetry.estimatedTokensSaved)}
+                </span>
+                <span className={styles.summaryUnit}>saved</span>
+                {reductionPct > 0 && (
+                  <span className={`${styles.summaryDelta} ${styles.tabular}`}>
+                    -{reductionPct}%
+                  </span>
+                )}
+              </div>
+
+              {pulseSavings.usd > 0 && (
+                <div
+                  className={`${styles.savingsUsdSub} ${styles.tabular}`}
                   title={`Estimated API input savings at $${pulseSavings.rate.inputPerMillion}/1M (${pulseSavings.rate.label})`}
                 >
-                  ~{formatUsd(pulseSavings.usd)} saved
+                  ~{formatUsd(pulseSavings.usd)} est. saved
+                </div>
+              )}
+
+              <div className={styles.summaryBarTrack} aria-hidden="true">
+                <div
+                  className={styles.summaryBarFill}
+                  style={{ width: `${reductionPct}%` }}
+                />
+              </div>
+            </div>
+
+            <div className={`${styles.savingsMiniStats} ${styles.tabular}`}>
+              <span title={`Trimmed ${formatBytes(telemetry.totalSavedBytes)} of ${formatBytes(telemetry.totalRawBytes)}`}>
+                <strong>{formatBytes(telemetry.totalSavedBytes)}</strong> trimmed
+              </span>
+              <span
+                title={
+                  telemetry.medianDurationMs !== undefined
+                    ? `Median: ${formatLatency(telemetry.medianDurationMs)}`
+                    : `Average: ${formatLatency(telemetry.avgDurationMs)}`
+                }
+              >
+                <strong>{telemetry.totalCalls.toLocaleString()}</strong> calls ·{' '}
+                {telemetry.medianDurationMs !== undefined
+                  ? formatLatency(telemetry.medianDurationMs)
+                  : formatLatency(telemetry.avgDurationMs)}
+              </span>
+              {telemetry.roundTripsSaved > 0 && (
+                <span>
+                  <strong>{telemetry.roundTripsSaved.toLocaleString()}</strong> trips saved
+                </span>
+              )}
+              {telemetry.dedupHits > 0 && (
+                <span>
+                  <strong>{telemetry.dedupHits.toLocaleString()}</strong> skipped
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className={styles.savingsSplitRight}>
+            <div className={styles.savingsRightHeader}>
+              <span className={styles.savingsRightTitle}>How it saved</span>
+              {activeRows.length > 0 && (
+                <span className={`${styles.panelMeta} ${styles.tabular}`}>
+                  {activeRows.length} active
                 </span>
               )}
             </div>
 
-            <div className={styles.summaryBarTrack} aria-hidden="true">
-              <div
-                className={styles.summaryBarFill}
-                style={{ width: `${reductionPct}%` }}
-              />
-            </div>
-          </div>
-
-          <div className={styles.summaryStrip}>
-            <div className={styles.summaryMetric}>
-              <span className={styles.summaryMetricLabel}>Trimmed</span>
-              <span className={`${styles.summaryMetricValue} ${styles.tabular}`}>
-                {formatBytes(telemetry.totalSavedBytes)}
-              </span>
-              <span className={`${styles.summaryMetricSub} ${styles.tabular}`}>
-                of {formatBytes(telemetry.totalRawBytes)}
-              </span>
-            </div>
-
-            <div
-              className={styles.summaryMetric}
-              title={
-                telemetry.medianDurationMs !== undefined
-                  ? `Median: ${formatLatency(telemetry.medianDurationMs)}${telemetry.opsAvgDurationMs !== undefined ? ` · Workspace ops avg: ${formatLatency(telemetry.opsAvgDurationMs)}` : ''} · Overall avg (incl. shell exec): ${formatLatency(telemetry.avgDurationMs)}`
-                  : `Average duration: ${formatLatency(telemetry.avgDurationMs)}`
-              }
-            >
-              <span className={styles.summaryMetricLabel}>Calls</span>
-              <span className={`${styles.summaryMetricValue} ${styles.tabular}`}>
-                {telemetry.totalCalls.toLocaleString()}
-              </span>
-              <span className={`${styles.summaryMetricSub} ${styles.tabular}`}>
-                {telemetry.medianDurationMs !== undefined
-                  ? `${formatLatency(telemetry.medianDurationMs)} med`
-                  : `${formatLatency(telemetry.avgDurationMs)} avg`}
-              </span>
-            </div>
-
-            <div className={styles.summaryMetric}>
-              <span className={styles.summaryMetricLabel}>Dedup</span>
-              <span className={`${styles.summaryMetricValue} ${styles.tabular}`}>
-                {telemetry.dedupHits.toLocaleString()}
-              </span>
-              <span className={`${styles.summaryMetricSub} ${styles.tabular}`}>
-                {dedupEntryCount.toLocaleString()} cached
-              </span>
-            </div>
-
-            <div
-              className={styles.summaryMetric}
-              title={
-                telemetry.roundTripsSaved > 0 &&
-                contextWindow?.available &&
-                contextWindow.cost &&
-                contextWindow.promptTokens > 0
-                  ? `${telemetry.roundTripsSaved.toLocaleString()} avoided LLM round-trips via batching. At current ${formatCompactNumber(contextWindow.promptTokens)} prompt size, each avoided turn saves ~${formatUsd((contextWindow.promptTokens / 1_000_000) * contextWindow.cost.cacheReadPerMillion)} in cached prompt re-reads.`
-                  : `${telemetry.roundTripsSaved.toLocaleString()} avoided LLM round-trips via batched reads and multi-hunk edits`
-              }
-            >
-              <span className={styles.summaryMetricLabel}>Trips saved</span>
-              <span className={`${styles.summaryMetricValue} ${styles.tabular}`}>
-                {telemetry.roundTripsSaved.toLocaleString()}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div className={styles.panel}>
-          <div className={styles.panelHeader}>
-            <div className={styles.panelTitle}>By mechanism</div>
-            {activeRows.length > 0 && (
-              <span className={`${styles.panelMeta} ${styles.tabular}`}>
-                {activeRows.length} active
-              </span>
-            )}
-          </div>
-
-          {activeRows.length === 0 ? (
-            <div className={styles.panelEmpty}>
-              No recorded calls in {scope === 'all' ? 'this project' : 'this conversation'} yet.
-            </div>
-          ) : (
-            <div className={styles.mechList}>
-              {activeRows.map(({ meta, stats, sharePct, barWidthPct, isTripsOnly, trips }) => (
-                <div key={meta.key} className={styles.mechRow}>
-                  <div className={styles.mechTop}>
-                    <div className={styles.mechNameGroup}>
-                      <span className={styles.mechName}>{meta.label}</span>
-                      <span className={`${styles.mechCalls} ${styles.tabular}`}>
-                        {stats.calls.toLocaleString()}×
+            {activeRows.length === 0 ? (
+              <div className={styles.panelEmpty}>
+                No savings recorded in {scope === 'all' ? 'this project' : 'this chat'} yet.
+              </div>
+            ) : (
+              <div className={styles.savingsCompactList}>
+                {activeRows.map(({ meta, stats, sharePct, barWidthPct, isTripsOnly, trips }) => (
+                  <div
+                    key={meta.key}
+                    className={styles.savingsCompactRow}
+                    title={`${meta.label}: ${stats.calls.toLocaleString()}× · ${formatBytes(stats.savedBytes)} (${sharePct}%)`}
+                  >
+                    <div className={styles.savingsCompactTop}>
+                      <span className={styles.savingsCompactName}>{meta.label}</span>
+                      <span className={`${styles.savingsCompactVal} ${styles.tabular}`}>
+                        {isTripsOnly
+                          ? `${trips.toLocaleString()} trips`
+                          : formatCompactNumber(stats.estimatedTokensSaved)}
                       </span>
                     </div>
-                    <div className={`${styles.mechStats} ${styles.tabular}`}>
-                      {isTripsOnly ? (
-                        <span className={styles.mechTokens}>
-                          {trips.toLocaleString()} trip{trips === 1 ? '' : 's'}
-                        </span>
-                      ) : (
-                        <>
-                          <span className={styles.mechTokens}>
-                            {formatCompactNumber(stats.estimatedTokensSaved)}
-                          </span>
-                          <span className={styles.mechBytes}>{formatBytes(stats.savedBytes)}</span>
-                          <span className={styles.mechShare}>{sharePct}%</span>
-                        </>
-                      )}
+                    <div className={styles.mechBarTrack} aria-hidden="true">
+                      <div className={styles.mechBarFill} style={{ width: `${barWidthPct}%` }} />
                     </div>
                   </div>
-                  <div className={styles.mechBarTrack} aria-hidden="true">
-                    <div className={styles.mechBarFill} style={{ width: `${barWidthPct}%` }} />
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </section>

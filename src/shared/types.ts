@@ -445,8 +445,55 @@ export interface ConversationContextPoint {
   cacheReadTokens: number
   /** Model output_tokens generated on this turn */
   outputTokens: number
+  /** Uncached input tokens on this turn (excluding cache write) */
+  uncachedInputTokens?: number
+  /** Prompt cache write/creation tokens on this turn */
+  cacheCreationInputTokens?: number
+  /** Model identifier used on this turn */
+  model?: string
+  /** Human-readable model label used on this turn */
+  modelLabel?: string
+  /** Estimated API-equivalent USD cost for this turn */
+  turnUsd?: number
   /** Parsed created_at timestamp in ms (0 if missing) */
   ts: number
+}
+
+export interface ConversationChatTurn {
+  /** 1-based user-to-AI chat reply index */
+  index: number
+  /** Short 1-line preview of the user prompt that started this reply */
+  promptPreview?: string
+  /** Number of internal PLANNER_RESPONSE model calls executed for this reply */
+  stepCount: number
+  /** Sum of (uncached + cacheRead + cacheWrite + output) across all steps in this reply */
+  totalTokens: number
+  /** Sum of uncached input tokens across all steps */
+  uncachedInputTokens: number
+  /** Sum of cache_read_tokens across all steps */
+  cacheReadTokens: number
+  /** Sum of cache_creation_input_tokens across all steps */
+  cacheCreationInputTokens: number
+  /** Sum of output/thinking tokens across all steps */
+  outputTokens: number
+  /** Peak context window footprint reached during this reply */
+  peakContextTokens: number
+  /** Final context window footprint at the end of this reply */
+  endContextTokens: number
+  /** Cache hit percentage across all prompt tokens in this reply */
+  cacheHitPct: number
+  /** Model identifier used on the final step of this reply */
+  model?: string
+  /** Human-readable model label used on the final step */
+  modelLabel?: string
+  /** Total estimated API-equivalent USD cost across all steps in this reply */
+  totalUsd: number
+  /** Timestamp (ms) of the first step or user message */
+  startedAt: number
+  /** Timestamp (ms) of the final step */
+  endedAt: number
+  /** Ordered individual model steps executed within this chat reply */
+  steps: ConversationContextPoint[]
 }
 
 export interface ConversationCostBreakdown {
@@ -483,6 +530,10 @@ export interface ConversationContextUsage {
   limitEstimated: boolean
   usagePct: number | null
   remainingTokens: number | null
+  /** Estimated baseline tokens for system instructions, rules, and MCP tool schemas (from turn 1) */
+  instructionsTokens?: number
+  /** Conversation history & tool outputs tokens (contextTokens - instructionsTokens) */
+  conversationTokens?: number
   peakContextTokens: number
   totalOutputTokens: number
   turnCount: number
@@ -490,6 +541,8 @@ export interface ConversationContextUsage {
   lastTurnDeltaTokens: number
   /** Ordered turn-by-turn history (downsampled to <= 120 points preserving turn 1, peak, compaction drops, and latest) */
   timeline: ConversationContextPoint[]
+  /** Per-user-message chat replies grouping their underlying model steps */
+  chatTurns?: ConversationChatTurn[]
   /** Cumulative API-equivalent cost breakdown across all turns in this conversation */
   cost?: ConversationCostBreakdown
   updatedAt: number

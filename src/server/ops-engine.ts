@@ -686,11 +686,85 @@ export class OpsEngine {
         }
       }
 
+      // Fall back to outline when a full/head code read overflows its inline budget.
+      const autoOutlineCandidates: Array<{ activePos: number; idx: number; path: string }> = []
+      for (let k = 0; k < activeIndices.length; k++) {
+        const idx = activeIndices[k]
+        const item = items[idx]
+        const spec = req.files[idx]
+        const targetBytes = Math.max(128, allocations[k] ?? 128)
+        const requestedOffset = spec?.offset ?? 1
+        if (
+          item.view === 'text' &&
+          !item.error &&
+          !item.deduplicated &&
+          !spec?.symbol &&
+          requestedOffset <= 1 &&
+          Buffer.byteLength(item.content, 'utf-8') > targetBytes
+        ) {
+          autoOutlineCandidates.push({ activePos: k, idx, path: item.path })
+        }
+      }
+
+      const autoOutlines = new Map<number, string>()
+      if (autoOutlineCandidates.length > 0) {
+        try {
+          const outlineRes = await this.rustWorker.invoke<WorkerReadFilesResult>(
+            'read_files',
+            {
+              files: autoOutlineCandidates.map((c) => ({ path: c.path, view: 'outline' })),
+              statOnly: false,
+            },
+            {
+              roots,
+              credentialFence: config.enableCredentialFence,
+              maxInlineBytes: config.maxInlineBytes,
+            },
+          )
+          if (outlineRes.ok && Array.isArray(outlineRes.result.items)) {
+            for (let j = 0; j < autoOutlineCandidates.length; j++) {
+              const cand = autoOutlineCandidates[j]
+              const outItem = outlineRes.result.items[j]
+              const outlineText = typeof outItem?.content === 'string' ? outItem.content.trim() : ''
+              if (
+                outItem &&
+                !outItem.error &&
+                outlineText.length > 0 &&
+                !outlineText.startsWith('(no symbols') &&
+                !outlineText.startsWith('[no structural declarations') &&
+                Buffer.byteLength(outlineText, 'utf-8') <
+                  Buffer.byteLength(items[cand.idx].content, 'utf-8')
+              ) {
+                autoOutlines.set(cand.idx, outlineText)
+              }
+            }
+          }
+        } catch {
+          // Non-fatal; fall back to truncateMiddle below.
+        }
+      }
+
+      const outlineFooter =
+        '\n...[auto-outline on overflow; fetch full text via pulse_result or read specific symbol/offset]'
+      const outlineFooterBytes = Buffer.byteLength(outlineFooter, 'utf-8')
+
       for (let k = 0; k < activeIndices.length; k++) {
         const idx = activeIndices[k]
         const item = items[idx]
         const targetBytes = Math.max(128, allocations[k] ?? 128)
         if (Buffer.byteLength(item.content, 'utf-8') <= targetBytes) {
+          continue
+        }
+        const candidateOutline = autoOutlines.get(idx)
+        if (candidateOutline) {
+          const outlineBodyBudget = Math.max(64, targetBytes - outlineFooterBytes)
+          const fitted =
+            Buffer.byteLength(candidateOutline, 'utf-8') <= outlineBodyBudget
+              ? candidateOutline
+              : truncateMiddle(candidateOutline, outlineBodyBudget).text
+          truncatedIndices.add(idx)
+          item.view = 'outline'
+          item.content = `${fitted}${outlineFooter}`
           continue
         }
         const bodyBudget = Math.max(64, targetBytes - truncFooterBytes)
@@ -790,6 +864,25 @@ export class OpsEngine {
     if (savedBytes > 0) previewParts.push(`saved ${savedBytes} B`)
     if (errorItems.length > 0) previewParts.push(`${errorItems.length} error(s)`)
 
+    const readBodySnippets: string[] = []
+    let readSnippetChars = 0
+    for (const it of items) {
+      if (it.error || !it.content || it.deduplicated) continue
+      const lines = it.content.split('\n').slice(0, 14).join('\n')
+      const block = items.length > 1 ? `// ${it.path}\n${lines}` : lines
+      if (readSnippetChars + block.length > 1_100) {
+        const rem = Math.max(0, 1_100 - readSnippetChars)
+        if (rem > 80) readBodySnippets.push(`${block.slice(0, rem)}…`)
+        break
+      }
+      readBodySnippets.push(block)
+      readSnippetChars += block.length
+    }
+    const readOutputPreview =
+      readBodySnippets.length > 0
+        ? `${previewParts.join(' · ')}\n${readBodySnippets.join('\n')}`
+        : previewParts.join(' · ')
+
     stores.activityStore?.record({
       id,
       kind: 'read',
@@ -806,7 +899,7 @@ export class OpsEngine {
       startedAt,
       endedAt: Date.now(),
       refId,
-      outputPreview: previewParts.join(' · '),
+      outputPreview: readOutputPreview,
       savedBytes: savedBytes > 0 ? savedBytes : undefined,
       estimatedTokensSaved: savedBytes > 0 ? estimateTokensFromBytes(savedBytes) : undefined,
       roundTripsSaved: roundTripsSaved > 0 ? roundTripsSaved : undefined,
@@ -1434,10 +1527,22 @@ export class OpsEngine {
       categories: Object.keys(categories).length > 0 ? categories : undefined,
     })
 
-    const preview =
+    const previewHeader =
       effectiveMode === 'definitions' && typeof data.definitionMatches === 'number'
         ? `${data.definitionMatches} definition(s), ${data.impliedReferences ?? 0} implied ref(s) in ${data.totalFilesMatched} file(s)`
         : `${data.totalMatched} match(es) in ${data.totalFilesMatched} file(s) (${data.filesScanned} scanned)`
+
+    const matchLines = entries.slice(0, 12).map((e) => {
+      if (typeof e.line === 'number' && typeof e.text === 'string') {
+        return `${e.path}:${e.line}| ${e.text.slice(0, 140)}`
+      }
+      if (typeof e.count === 'number') {
+        return `${e.path} (${e.count})`
+      }
+      return e.path
+    })
+    const preview =
+      matchLines.length > 0 ? `${previewHeader}\n${matchLines.join('\n')}` : previewHeader
 
     stores.activityStore?.record({
       id,
@@ -1904,6 +2009,12 @@ export class OpsEngine {
       categories: Object.keys(mutateCategories).length > 0 ? mutateCategories : undefined,
     })
 
+    const diffSnippet =
+      outcome.diff && outcome.diff.trim().length > 0
+        ? outcome.diff.split('\n').slice(0, 28).join('\n').slice(0, 1_400)
+        : ''
+    const mutateOutputPreview = diffSnippet ? `${preview}\n${diffSnippet}` : preview
+
     stores.activityStore?.record({
       id,
       kind: 'mutate',
@@ -1919,7 +2030,7 @@ export class OpsEngine {
       startedAt,
       endedAt: Date.now(),
       refId: outcome.refId,
-      outputPreview: preview,
+      outputPreview: mutateOutputPreview,
       savedBytes: diffSpillSavedBytes > 0 ? diffSpillSavedBytes : undefined,
       estimatedTokensSaved:
         diffSpillSavedBytes > 0 ? estimateTokensFromBytes(diffSpillSavedBytes) : undefined,

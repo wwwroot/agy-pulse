@@ -4,6 +4,7 @@ import path from 'node:path'
 import { calculateTurnCostUsd, resolveModelPricing } from '../shared/pricing.ts'
 import type {
   ActiveSessionBinding,
+  ConversationChatTurn,
   ConversationContextPoint,
   ConversationContextUsage,
   CostPricingOverrides,
@@ -36,6 +37,9 @@ interface TranscriptAccumulator {
   latestModel: string
   latestUpdatedAt: number
   rawPoints: ConversationContextPoint[]
+  chatTurns: ConversationChatTurn[]
+  pendingPromptPreview?: string
+  pendingPromptTs?: number
 }
 
 interface CachedContextEntry {
@@ -171,6 +175,9 @@ export function resolveModelContextLimit(model: string): {
   const m = model.trim().toLowerCase()
   if (!m) {
     return { limit: null, estimated: false }
+  }
+  if (m.startsWith('gemini-4-neon')) {
+    return { limit: 512_000, estimated: false }
   }
   if (m.startsWith('gemini-1.5-pro')) {
     return { limit: 2_000_000, estimated: true }
@@ -365,6 +372,7 @@ function createEmptyAccumulator(): TranscriptAccumulator {
     latestModel: '',
     latestUpdatedAt: 0,
     rawPoints: [],
+    chatTurns: [],
   }
 }
 
@@ -372,7 +380,19 @@ function cloneAccumulator(src: TranscriptAccumulator): TranscriptAccumulator {
   return {
     ...src,
     rawPoints: src.rawPoints.slice(),
+    chatTurns: src.chatTurns.map((ct) => ({ ...ct, steps: ct.steps.slice() })),
   }
+}
+
+function extractPromptPreview(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const stripped = raw
+    .replace(/<\/?USER_REQUEST>/gi, ' ')
+    .replace(/<ADDITIONAL_METADATA>[\s\S]*$/i, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!stripped) return undefined
+  return stripped.length > 72 ? `${stripped.slice(0, 71)}…` : stripped
 }
 
 function ingestTranscriptLine(
@@ -380,13 +400,23 @@ function ingestTranscriptLine(
   acc: TranscriptAccumulator,
   costPricingOverrides?: CostPricingOverrides | null,
 ): void {
-  if (!line || !line.includes('"PLANNER_RESPONSE"')) return
+  if (!line) return
+  const isUserInput = line.includes('"USER_INPUT"')
+  const isPlanner = line.includes('"PLANNER_RESPONSE"')
+  if (!isUserInput && !isPlanner) return
   let entry: Record<string, unknown>
   try {
     const parsed: unknown = JSON.parse(line)
     if (!parsed || typeof parsed !== 'object') return
     entry = parsed as Record<string, unknown>
   } catch {
+    return
+  }
+
+  if (entry.type === 'USER_INPUT') {
+    const ts = typeof entry.created_at === 'string' ? Date.parse(entry.created_at) : 0
+    acc.pendingPromptPreview = extractPromptPreview(entry.content)
+    acc.pendingPromptTs = Number.isFinite(ts) && ts > 0 ? ts : 0
     return
   }
 
@@ -448,13 +478,82 @@ function ingestTranscriptLine(
   acc.cacheSavingsUsd += turnCost.cacheSavingsUsd
   acc.lastTurnUsd = turnCost.totalUsd
 
-  acc.rawPoints.push({
+  const stepPoint: ConversationContextPoint = {
     turn: acc.turnCount,
     contextTokens: turnContext,
     cacheReadTokens: turnCache,
     outputTokens: turnOutput,
+    uncachedInputTokens: turnBaseInput,
+    ...(turnCacheCreate > 0 ? { cacheCreationInputTokens: turnCacheCreate } : {}),
+    ...(acc.latestModel
+      ? { model: acc.latestModel, modelLabel: formatModelLabel(acc.latestModel) }
+      : {}),
+    turnUsd: turnCost.totalUsd,
     ts: pointTs,
-  })
+  }
+  acc.rawPoints.push(stepPoint)
+
+  // Group model steps under the active USER_INPUT chat reply.
+  const startNewChatTurn =
+    acc.chatTurns.length === 0 ||
+    acc.pendingPromptPreview !== undefined ||
+    acc.pendingPromptTs !== undefined
+
+  if (startNewChatTurn) {
+    const promptTokens = turnUncached + turnCache
+    const cacheHitPct =
+      promptTokens > 0 ? Math.min(100, Math.round((turnCache / promptTokens) * 1000) / 10) : 0
+    acc.chatTurns.push({
+      index: acc.chatTurns.length + 1,
+      ...(acc.pendingPromptPreview ? { promptPreview: acc.pendingPromptPreview } : {}),
+      stepCount: 1,
+      totalTokens: turnContext,
+      uncachedInputTokens: turnBaseInput,
+      cacheReadTokens: turnCache,
+      cacheCreationInputTokens: turnCacheCreate,
+      outputTokens: turnOutput,
+      peakContextTokens: turnContext,
+      endContextTokens: turnContext,
+      cacheHitPct,
+      ...(acc.latestModel
+        ? { model: acc.latestModel, modelLabel: formatModelLabel(acc.latestModel) }
+        : {}),
+      totalUsd: turnCost.totalUsd,
+      startedAt: acc.pendingPromptTs && acc.pendingPromptTs > 0 ? acc.pendingPromptTs : pointTs,
+      endedAt: pointTs,
+      steps: [stepPoint],
+    })
+    acc.pendingPromptPreview = undefined
+    acc.pendingPromptTs = undefined
+  } else {
+    const active = acc.chatTurns[acc.chatTurns.length - 1]
+    active.stepCount += 1
+    active.totalTokens += turnContext
+    active.uncachedInputTokens += turnBaseInput
+    active.cacheReadTokens += turnCache
+    active.cacheCreationInputTokens += turnCacheCreate
+    active.outputTokens += turnOutput
+    if (turnContext > active.peakContextTokens) {
+      active.peakContextTokens = turnContext
+    }
+    active.endContextTokens = turnContext
+    const totalPrompt =
+      active.uncachedInputTokens + active.cacheCreationInputTokens + active.cacheReadTokens
+    active.cacheHitPct =
+      totalPrompt > 0
+        ? Math.min(100, Math.round((active.cacheReadTokens / totalPrompt) * 1000) / 10)
+        : 0
+    if (acc.latestModel) {
+      active.model = acc.latestModel
+      active.modelLabel = formatModelLabel(acc.latestModel)
+    }
+    active.totalUsd += turnCost.totalUsd
+    if (pointTs > 0) {
+      if (active.startedAt <= 0) active.startedAt = pointTs
+      active.endedAt = pointTs
+    }
+    active.steps.push(stepPoint)
+  }
 }
 
 function buildUsageFromAccumulator(
@@ -506,6 +605,13 @@ function buildUsageFromAccumulator(
       : null
   const remainingTokens =
     contextLimit !== null ? Math.max(0, contextLimit - contextTokens) : null
+  const firstTurnPrompt =
+    acc.rawPoints.length > 0
+      ? Math.max(0, acc.rawPoints[0].contextTokens - acc.rawPoints[0].outputTokens)
+      : 0
+  const instructionsTokens =
+    firstTurnPrompt > 0 ? Math.min(contextTokens, firstTurnPrompt) : 0
+  const conversationTokens = Math.max(0, contextTokens - instructionsTokens)
 
   const latestRate = resolveModelPricing(
     acc.latestModel,
@@ -534,11 +640,14 @@ function buildUsageFromAccumulator(
     limitEstimated,
     usagePct,
     remainingTokens,
+    instructionsTokens,
+    conversationTokens,
     peakContextTokens: acc.peakContextTokens,
     totalOutputTokens: acc.totalOutputTokens,
     turnCount: acc.turnCount,
     lastTurnDeltaTokens,
     timeline,
+    chatTurns: acc.chatTurns.slice(-60),
     cost: {
       totalUsd,
       inputUsd: acc.inputUsd,

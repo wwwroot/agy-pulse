@@ -2,7 +2,7 @@ import React from 'react'
 import styles from '../terminal.module.css'
 import { folderBaseName, formatRelativeAge } from '../utils/format.ts'
 
-export type ActiveView = 'overview' | 'activity' | 'settings'
+export type ActiveView = 'overview' | 'turns' | 'activity' | 'settings'
 
 export interface TabBarProps {
   activeView: ActiveView
@@ -34,6 +34,14 @@ export const TabBar: React.FC<TabBarProps> = ({
           onClick={() => onSelectView('overview')}
         >
           <span>Usage</span>
+        </button>
+
+        <button
+          type="button"
+          className={`${styles.navTab} ${activeView === 'turns' ? styles.navTabActive : ''}`}
+          onClick={() => onSelectView('turns')}
+        >
+          <span>Turns</span>
         </button>
 
         <button

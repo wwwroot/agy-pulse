@@ -29,6 +29,7 @@ function isGeminiPool(pool: QuotaPool): boolean {
 }
 
 function shortPoolName(pool: QuotaPool): string {
+  if (/^gemini\s+models$/i.test(pool.name.trim())) return 'Gemini'
   if (/claude\s+and\s+gpt/i.test(pool.name)) return 'Claude & GPT'
   return pool.name
 }
@@ -98,24 +99,21 @@ export const QuotaCard: React.FC<QuotaCardProps> = ({ quotas, now, refreshing, o
   const thirdPartyPools = activePools.filter((p) => !isGeminiPool(p))
   const twoCol = geminiPools.length > 0 && thirdPartyPools.length > 0
 
-  return (
-    <section className={styles.panel} aria-label="Antigravity quotas">
-      <div className={`${styles.panelHeader} ${styles.panelHeaderDivided}`}>
-        <span className={styles.panelTitle}>Antigravity quotas</span>
-        {quotas && quotas.fetchedAt > 0 && (
-          <span
-            className={`${styles.panelMeta} ${styles.tabular}`}
-            title={`Checked ${new Date(quotas.fetchedAt).toLocaleString()}`}
-          >
-            {formatRelativeAge(quotas.fetchedAt, now)}
-          </span>
-        )}
-      </div>
+  const checkedTitle =
+    quotas && quotas.fetchedAt > 0
+      ? `Antigravity quotas · checked ${formatRelativeAge(quotas.fetchedAt, now)} (${new Date(quotas.fetchedAt).toLocaleTimeString()})`
+      : 'Antigravity quotas'
 
+  return (
+    <section
+      className={`${styles.panel} ${styles.quotaCardCompact}`}
+      aria-label="Antigravity quotas"
+      title={checkedTitle}
+    >
       {!quotas ? (
         <div className={styles.quotaEmptyRow}>
           <span className={styles.panelEmptyInline}>
-            {refreshing ? 'Loading quotas…' : 'Quota data not fetched yet.'}
+            {refreshing ? 'Loading quotas…' : 'Quotas not fetched yet.'}
           </span>
           {!refreshing && (
             <button type="button" className={`${styles.btn} ${styles.btnSm}`} onClick={onRefresh}>
@@ -127,7 +125,7 @@ export const QuotaCard: React.FC<QuotaCardProps> = ({ quotas, now, refreshing, o
         <div className={styles.quotaEmptyRow}>
           <div className={styles.quotaEmptyStack}>
             <span className={styles.panelEmptyInline}>
-              {quotas.error || 'No Antigravity quota pools reported.'}
+              {quotas.error || 'No quota pools reported.'}
             </span>
             {quotas.warnings.length > 0 && (
               <span className={styles.quotaWarningLine}>{quotas.warnings[0]}</span>
@@ -143,7 +141,7 @@ export const QuotaCard: React.FC<QuotaCardProps> = ({ quotas, now, refreshing, o
           </button>
         </div>
       ) : (
-        <div className={styles.quotaBody}>
+        <div className={styles.quotaBodyCompact}>
           <div className={twoCol ? styles.quotaColumns : styles.quotaList}>
             {twoCol ? (
               <>

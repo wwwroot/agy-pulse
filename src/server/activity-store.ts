@@ -40,12 +40,22 @@ export class ActivityStore extends EventEmitter {
     const next: ActivityItem[] = []
     for (const raw of items) {
       if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string') continue
+      // Reconcile leftover running items from a dead sidecar process.
+      const status = raw.status === 'running' ? 'cancelled' : raw.status
+      const endedAt =
+        raw.status === 'running'
+          ? (raw.endedAt ?? raw.startedAt + Math.max(0, raw.durationMs || 0))
+          : raw.endedAt
       const anomaly =
-        typeof raw.anomaly === 'boolean'
-          ? raw.anomaly
-          : isActivityAnomaly(raw.status, raw.effectState)
+        raw.status === 'running'
+          ? false
+          : typeof raw.anomaly === 'boolean'
+            ? raw.anomaly
+            : isActivityAnomaly(status, raw.effectState)
       next.push({
         ...raw,
+        status,
+        endedAt,
         sessionId: raw.sessionId ?? this.defaultSessionId,
         anomaly,
         acknowledged: anomaly ? Boolean(raw.acknowledged) : true,

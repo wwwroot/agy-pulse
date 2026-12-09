@@ -1174,7 +1174,7 @@ export function formatStats(params: {
   const sessionScope = params.sessionScope ?? 'conversation'
   const sessions = params.sessions ?? []
   const daemonVersion = params.daemonVersion ?? sync.version
-  const mcpVersion = params.mcpVersion ?? sync.mcpVersion ?? '1.0.0'
+  const mcpVersion = params.mcpVersion ?? sync.mcpVersion ?? '1.1.0'
   const versionSkewWarning =
     sync.connected && daemonVersion && mcpVersion && daemonVersion !== mcpVersion
       ? `Version skew detected: daemon v${daemonVersion} vs MCP server v${mcpVersion}. Restart Antigravity or reload the plugin.`
@@ -1210,8 +1210,14 @@ export function formatStats(params: {
     const capPart = cw.contextLimit
       ? `${cw.contextTokens.toLocaleString('en-US')}/${cw.contextLimit.toLocaleString('en-US')} tok`
       : `${cw.contextTokens.toLocaleString('en-US')} tok`
+    const splitPart =
+      typeof cw.instructionsTokens === 'number' &&
+      cw.instructionsTokens > 0 &&
+      typeof cw.conversationTokens === 'number'
+        ? ` · inst=${cw.instructionsTokens.toLocaleString('en-US')} conv=${cw.conversationTokens.toLocaleString('en-US')}`
+        : ''
     summaryLines.push(
-      `- **Context Window:** \`${modelPart}\` ${pctPart} (${capPart}) · cacheHit=${cw.cacheHitPct.toFixed(0)}% · turns=${cw.turnCount}`,
+      `- **Context Window:** \`${modelPart}\` ${pctPart} (${capPart}${splitPart}) · cacheHit=${cw.cacheHitPct.toFixed(0)}% · turns=${cw.turnCount}`,
     )
   }
 

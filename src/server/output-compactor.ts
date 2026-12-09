@@ -274,3 +274,157 @@ export function truncateMiddle(
   }
   return sliceUtf8Head(combined, safeMax)
 }
+
+export type StructuredDigestKind = 'diff' | 'markdown' | 'buildlog' | 'table' | 'flat'
+
+// Summarizes oversized non-JSON output (diffs, markdown, logs) within maxBytes.
+export function compactStructuredOutput(
+  text: string,
+  maxBytes: number,
+): { text: string; truncated: boolean; kind?: StructuredDigestKind } {
+  const safeMax = Math.max(0, Math.floor(maxBytes))
+  if (Buffer.byteLength(text, 'utf8') <= safeMax) {
+    return { text, truncated: false }
+  }
+  if (safeMax < 384) {
+    return { ...sliceUtf8Head(text, safeMax), kind: 'flat' }
+  }
+
+  // Leave raw JSON for buildJsonDigest.
+  const firstNonWs = text.trimStart()[0]
+  if (firstNonWs === '{' || firstNonWs === '[') {
+    return { ...sliceUtf8Head(text, safeMax), kind: 'flat' }
+  }
+
+  const lines = text.split('\n')
+  const totalLines = lines.length
+
+  let diffHeaders = 0
+  let hunkHeaders = 0
+  for (let i = 0; i < Math.min(totalLines, 400); i++) {
+    const l = lines[i]
+    if (l.startsWith('diff --git ') || l.startsWith('+++ ') || l.startsWith('--- ')) diffHeaders += 1
+    else if (l.startsWith('@@ ')) hunkHeaders += 1
+  }
+  if (diffHeaders >= 2 && hunkHeaders >= 1) {
+    const summary: string[] = [`[pulse-digest: diff · ${totalLines} lines]`]
+    let currentFile = ''
+    let added = 0
+    let removed = 0
+    let firstLine = 1
+    const flushFile = () => {
+      if (currentFile) {
+        summary.push(`  L${firstLine}: ${currentFile} (+${added}/-${removed})`)
+      }
+    }
+    for (let i = 0; i < totalLines; i++) {
+      const l = lines[i]
+      if (l.startsWith('diff --git ')) {
+        flushFile()
+        const parts = l.split(' ')
+        currentFile = (parts[parts.length - 1] ?? l).replace(/^b\//, '')
+        added = 0
+        removed = 0
+        firstLine = i + 1
+      } else if (l.startsWith('+++ b/') && !currentFile) {
+        currentFile = l.slice(6)
+        firstLine = i + 1
+      } else if (l.startsWith('+') && !l.startsWith('+++')) {
+        added += 1
+      } else if (l.startsWith('-') && !l.startsWith('---')) {
+        removed += 1
+      }
+    }
+    flushFile()
+    const headerBlock = summary.join('\n')
+    const headerBytes = Buffer.byteLength(headerBlock, 'utf8')
+    if (headerBytes < safeMax - 256) {
+      const preview = sliceUtf8Head(text, safeMax - headerBytes - 32).text.trimEnd()
+      return {
+        text: `${headerBlock}\n\n${preview}\n...[page full diff via pulse_result]`,
+        truncated: true,
+        kind: 'diff',
+      }
+    }
+    return { text: sliceUtf8Head(headerBlock, safeMax).text, truncated: true, kind: 'diff' }
+  }
+
+  const headings: string[] = []
+  let inFence = false
+  for (let i = 0; i < totalLines; i++) {
+    const trimmed = lines[i].trimStart()
+    if (trimmed.startsWith('```')) {
+      inFence = !inFence
+      continue
+    }
+    if (!inFence && /^#{1,4}\s+\S/.test(trimmed)) {
+      headings.push(`  L${i + 1}: ${trimmed.slice(0, 120)}`)
+    }
+  }
+  if (headings.length >= 4) {
+    const tocLines = [`[pulse-digest: markdown · ${totalLines} lines · ${headings.length} headings]`]
+    const tocBudget = Math.floor(safeMax * 0.55)
+    let tocBytes = Buffer.byteLength(tocLines[0], 'utf8')
+    for (const h of headings) {
+      const hb = Buffer.byteLength(h, 'utf8') + 1
+      if (tocBytes + hb > tocBudget) {
+        tocLines.push(`  ... (+${headings.length - (tocLines.length - 1)} more headings)`)
+        break
+      }
+      tocLines.push(h)
+      tocBytes += hb
+    }
+    const tocBlock = tocLines.join('\n')
+    const restBudget = Math.max(128, safeMax - Buffer.byteLength(tocBlock, 'utf8') - 48)
+    const lead = sliceUtf8Head(text, restBudget).text.trimEnd()
+    return {
+      text: `${tocBlock}\n\n${lead}\n...[page full document via pulse_result]`,
+      truncated: true,
+      kind: 'markdown',
+    }
+  }
+
+  const dangerLines: string[] = []
+  for (let i = 0; i < totalLines; i++) {
+    if (containsDangerToken(lines[i])) {
+      dangerLines.push(`  L${i + 1}: ${lines[i].trim().slice(0, 180)}`)
+      if (dangerLines.length >= 20) break
+    }
+  }
+  if (dangerLines.length >= 3) {
+    const header = `[pulse-digest: log · ${totalLines} lines · ${dangerLines.length}+ warning/error lines]`
+    const highlights = `${header}\n${dangerLines.join('\n')}`
+    const hBytes = Buffer.byteLength(highlights, 'utf8')
+    if (hBytes < safeMax - 256) {
+      const tailBudget = safeMax - hBytes - 48
+      let tail = sliceUtf8Tail(text, tailBudget)
+      const nl = tail.indexOf('\n')
+      if (nl > 0 && nl < tail.length - 1) tail = tail.slice(nl + 1)
+      return {
+        text: `${highlights}\n\n[tail]\n${tail}`,
+        truncated: true,
+        kind: 'buildlog',
+      }
+    }
+  }
+
+  const divider = `\n... [middle omitted; ${totalLines} total lines; page full output via pulse_result] ...\n`
+  const divBytes = Buffer.byteLength(divider, 'utf8')
+  if (safeMax > divBytes + 256) {
+    const usable = safeMax - divBytes
+    const headBudget = Math.floor(usable * 0.65)
+    const tailBudget = usable - headBudget
+    const head = sliceUtf8Head(text, headBudget).text.trimEnd()
+    let tail = sliceUtf8Tail(text, tailBudget)
+    const nl = tail.indexOf('\n')
+    if (nl > 0 && nl < tail.length - 1) tail = tail.slice(nl + 1)
+    const combined = `${head}${divider}${tail}`
+    return {
+      text: sliceUtf8Head(combined, safeMax).text,
+      truncated: true,
+      kind: 'flat',
+    }
+  }
+
+  return { ...sliceUtf8Head(text, safeMax), kind: 'flat' }
+}

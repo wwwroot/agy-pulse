@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod file_cache;
 mod ops_doc;
 mod pulse_mutate;
 mod ops_read;

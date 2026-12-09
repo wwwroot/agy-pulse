@@ -320,12 +320,12 @@ describe('Sidecar Server v0.3.0 E2E (sidecars/pulse/dist/server.mjs)', () => {
     }
   })
 
-  it('publishes daemon.json v1.0.0 and enforces X-Sidecar-Token auth (401/200)', async () => {
+  it('publishes daemon.json v1.1.0 and enforces X-Sidecar-Token auth (401/200)', async () => {
     assert.equal(typeof discovery.pid, 'number')
     assert.ok(discovery.port > 0)
     assert.equal(discovery.token, token)
     assert.equal(typeof discovery.startedAt, 'number')
-    assert.equal(discovery.version, '1.0.0')
+    assert.equal(discovery.version, '1.1.0')
 
     const unauth = await apiFetch('/api/state', { auth: false })
     assert.equal(unauth.status, 401)
@@ -351,7 +351,7 @@ describe('Sidecar Server v0.3.0 E2E (sidecars/pulse/dist/server.mjs)', () => {
     const health = await apiFetch('/healthz', { auth: false })
     assert.equal(health.status, 200)
     assert.equal(health.json.ok, true)
-    assert.equal(health.json.version, '1.0.0')
+    assert.equal(health.json.version, '1.1.0')
     assert.equal(health.json.workerAvailable, true)
 
     const preload = await apiFetch('/preload.js', { auth: false })
@@ -1920,10 +1920,10 @@ describe('Sidecar Server v0.3.0 E2E (sidecars/pulse/dist/server.mjs)', () => {
     assert.equal(parsed.lastOutputTokens, 1_000)
     assert.equal(parsed.contextTokens, 101_000)
     assert.equal(parsed.cacheHitPct, 96)
-    assert.equal(parsed.contextLimit, 1_000_000)
-    assert.equal(parsed.limitEstimated, true)
-    assert.equal(parsed.usagePct, 10.1)
-    assert.equal(parsed.remainingTokens, 899_000)
+    assert.equal(parsed.contextLimit, 512_000)
+    assert.equal(parsed.limitEstimated, false)
+    assert.equal(parsed.usagePct, 19.7)
+    assert.equal(parsed.remainingTokens, 411_000)
     assert.equal(parsed.peakContextTokens, 346_500)
     assert.equal(parsed.totalOutputTokens, 3_000)
     assert.equal(parsed.turnCount, 3)
@@ -2029,11 +2029,11 @@ describe('Sidecar Server v0.3.0 E2E (sidecars/pulse/dist/server.mjs)', () => {
   })
 
   it('v0.5.0: exposes snapshotVersion/hostHealth/notices, strict PATCH /api/config, session-scoped /api/jobs, and WS conversation scoping', async () => {
-    // 1. State snapshot includes snapshotVersion=1, daemonVersion=1.0.0, hostHealth, and notices
+    // 1. State snapshot includes snapshotVersion=1, daemonVersion=1.1.0, hostHealth, and notices
     const stateRes = await apiFetch('/api/state')
     assert.equal(stateRes.status, 200)
     assert.equal(stateRes.json.snapshotVersion, 1)
-    assert.equal(stateRes.json.daemonVersion, '1.0.0')
+    assert.equal(stateRes.json.daemonVersion, '1.1.0')
     assert.ok(stateRes.json.hostHealth && typeof stateRes.json.hostHealth.checkedAt === 'number')
     assert.ok(Array.isArray(stateRes.json.notices))
 

@@ -5,7 +5,7 @@
   "workspaceRoots": ["C:\\projects\\agy-pulse"],
   "primaryWorkspaceRoot": "C:\\projects\\agy-pulse",
   "platform": "win32",
-  "daemonVersion": "1.0.0",
+  "daemonVersion": "1.1.0",
   "workerAvailable": true,
   "sessionId": "conv-near-full-02",
   "sessionScope": "conversation",

@@ -842,7 +842,12 @@ pub fn handle_grep(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
             if meta.len() > MAX_GREP_FILE_BYTES {
                 return None;
             }
-            let bytes = fs::read(file_path).ok()?;
+            let bytes = crate::file_cache::read_bytes(
+                file_path,
+                meta.len(),
+                metadata_mtime_ms(&meta),
+            )
+            .ok()?;
             if is_likely_binary(&bytes) {
                 return None;
             }

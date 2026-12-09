@@ -8,6 +8,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   build-worker:
@@ -73,6 +75,9 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Download worker artifacts
         uses: actions/download-artifact@v4
         with:
@@ -86,9 +91,59 @@ jobs:
           sha256sum agy-pulse-worker-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release-assets/agy-pulse-worker-*
+
+      - name: Build release notes
+        shell: bash
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          SECTION=$(awk -v tag="$TAG_NAME" '
+            $0 ~ "^## " tag "$" { found=1; next }
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md)
+
+          {
+            echo "> **You do not need to download or run the \`.exe\` or worker binaries manually.**"
+            echo "> The \`agy-pulse-worker-*\` assets below are optional prebuilt binaries fetched automatically by \`npm run build\` when Rust/Cargo is not installed. They are compiled directly from [\`native/\`](https://github.com/${{ github.repository }}/tree/${TAG_NAME}/native) (\`#![forbid(unsafe_code)]\`) on GitHub Actions with cryptographic build provenance attestations. If you have Rust installed, \`npm run build\` compiles from source locally."
+            echo ""
+            if [ -n "$SECTION" ]; then
+              echo "## What's new in ${TAG_NAME}"
+              echo "$SECTION"
+              echo ""
+            fi
+            echo "## Install into Google Antigravity"
+            echo ""
+            echo "\`\`\`bash"
+            echo "git clone https://github.com/${{ github.repository }}.git"
+            echo "cd agy-pulse"
+            echo "npm install"
+            echo "npm run build"
+            echo "npm run install-plugin"
+            echo "npm run doctor"
+            echo "\`\`\`"
+            echo ""
+            echo "Restart Antigravity (or run **Reload Window**), confirm \`agy-pulse\` is enabled in **Plugins**, and open **Pulse** in the side panel."
+            echo ""
+            echo "## Verify prebuilt binaries"
+            echo ""
+            echo "\`\`\`bash"
+            echo "# Verify GitHub Actions build provenance"
+            echo "gh attestation verify agy-pulse-worker-win32-x64.exe --repo ${{ github.repository }}"
+            echo ""
+            echo "# Or verify SHA-256 checksums"
+            echo "sha256sum -c SHA256SUMS.txt"
+            echo "\`\`\`"
+          } > release-notes.md
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          body_path: release-notes.md
           files: |
             release-assets/agy-pulse-worker-*
             release-assets/SHA256SUMS.txt

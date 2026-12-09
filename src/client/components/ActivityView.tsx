@@ -175,6 +175,56 @@ function toolBadgeStatusClass(card: UnifiedCard): string {
   return ''
 }
 
+function classifyOutputLine(line: string): 'add' | 'del' | 'hunk' | 'meta' | 'plain' {
+  if (line.startsWith('@@ ') && line.includes(' @@')) return 'hunk'
+  if (line.startsWith('+++ ') || line.startsWith('--- ')) return 'meta'
+  if (line.startsWith('+') && !line.startsWith('+++')) return 'add'
+  if (line.startsWith('-') && !line.startsWith('---')) return 'del'
+  if (/^\s*(?:✔|✓|PASS\b|\[PASS\])/i.test(line)) return 'add'
+  if (/^\s*(?:✖|✗|✘|FAIL\b|\[FAIL\]|ERROR:|ERR!)/i.test(line)) return 'del'
+  return 'plain'
+}
+
+const FormattedOutputPre: React.FC<{ text: string; isError?: boolean }> = ({
+  text,
+  isError = false,
+}) => {
+  const lines = useMemo(() => text.split('\n'), [text])
+  const hasStyledLines = useMemo(
+    () => lines.some((l) => classifyOutputLine(l) !== 'plain'),
+    [lines],
+  )
+
+  if (!hasStyledLines) {
+    return (
+      <pre className={`${styles.outputPre} ${isError ? styles.outputPreErr : ''}`}>{text}</pre>
+    )
+  }
+
+  return (
+    <pre className={`${styles.outputPre} ${styles.outputPreRich} ${isError ? styles.outputPreErr : ''}`}>
+      {lines.map((line, i) => {
+        const tone = classifyOutputLine(line)
+        const cls =
+          tone === 'add'
+            ? styles.diffLineAdd
+            : tone === 'del'
+              ? styles.diffLineDel
+              : tone === 'hunk'
+                ? styles.diffLineHunk
+                : tone === 'meta'
+                  ? styles.diffLineMeta
+                  : styles.diffLinePlain
+        return (
+          <span key={i} className={cls}>
+            {line || ' '}
+          </span>
+        )
+      })}
+    </pre>
+  )
+}
+
 interface ActivityRowProps {
   card: UnifiedCard
   expanded: boolean
@@ -268,161 +318,195 @@ const ActivityRow: React.FC<ActivityRowProps> = React.memo(
             >
               {elapsedLabel}
             </span>
-            <span className={styles.chevron} aria-hidden="true">
-              {expanded ? '▾' : '▸'}
+            <span
+              className={`${styles.chevron} ${styles.actChevron} ${
+                expanded ? styles.actChevronOpen : ''
+              }`}
+              aria-hidden="true"
+            >
+              ▸
             </span>
           </div>
         </button>
 
-        {expanded && (
-          <div className={styles.cardBody}>
-            {card.commandPreview && (
-              <div className={styles.actDetailCmd} title={card.commandPreview}>
-                {card.kind === 'exec' || card.kind === 'job'
-                  ? `$ ${card.commandPreview}`
-                  : card.commandPreview}
-              </div>
-            )}
-
-            {card.cwd && (
-              <div className={styles.cwdLine} title={card.cwd}>
-                cwd: {middleTruncate(card.cwd, 60)}
-              </div>
-            )}
-
-            <div className={styles.cardActionRow}>
-              <div className={styles.cardMetaRow}>
-                <span className={styles.tabular} title={formatTime(card.startedAt)}>
-                  {relativeAge}
-                </span>
-                <span className={styles.tabular}>{formatTime(card.startedAt)}</span>
-                {card.shell && <span className={styles.shellTag}>{card.shell}</span>}
-                {card.jobId && <span className={styles.shellTag}>{card.jobId}</span>}
-                {card.roundTripsSaved > 0 && (
-                  <span className={styles.tabular}>-{card.roundTripsSaved} RT</span>
-                )}
-                {card.refId && <span className={styles.mono}>spilled</span>}
-              </div>
-
-              <div className={styles.cardActionGroup}>
-                {card.jobId && (
-                  <button
-                    type="button"
-                    className={`${styles.btn} ${styles.btnSm}`}
-                    disabled={loadingOut}
-                    onClick={() => onLoadJobOutput(card.jobId!)}
-                  >
-                    {loadingOut ? 'Loading...' : 'Refresh'}
-                  </button>
-                )}
-                {card.jobId && isRunning && (
-                  <button
-                    type="button"
-                    className={`${styles.btn} ${styles.btnSm} ${styles.btnDanger}`}
-                    disabled={killing}
-                    onClick={() => onKillJob(card.jobId!)}
-                  >
-                    {killing ? 'Killing...' : 'Kill'}
-                  </button>
-                )}
-                {card.refId && (
-                  <button
-                    type="button"
-                    className={`${styles.btn} ${styles.btnSm} ${styles.btnPrimary}`}
-                    onClick={() => onToggleSpillPager(card)}
-                  >
-                    {activePager.open ? 'Hide spilled' : 'Page full'}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className={`${styles.btn} ${styles.btnSm}`}
-                  onClick={() => onCopy(card)}
-                >
-                  Copy
-                </button>
-                <button
-                  type="button"
-                  className={`${styles.btn} ${styles.btnSm}`}
-                  onClick={() => onSendToChat(card)}
-                >
-                  Send
-                </button>
-              </div>
-            </div>
-
-            {card.jobId && isRunning && (
-              <div className={styles.jobInputRow}>
-                <input
-                  type="text"
-                  className={styles.jobInputField}
-                  placeholder="stdin..."
-                  aria-label="Job stdin"
-                  value={jobInput}
-                  onChange={(e) => onJobInputChange(card.jobId!, e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault()
-                      onSendJobInput(card.jobId!)
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  className={`${styles.btn} ${styles.btnSm}`}
-                  disabled={!jobInput}
-                  onClick={() => onSendJobInput(card.jobId!)}
-                >
-                  Send
-                </button>
-              </div>
-            )}
-
-            {jobOut ? (
-              <>
-                {jobOut.stdout && (
-                  <div className={styles.outputBlock}>
-                    <div className={styles.outputLabelRow}>
-                      <span>stdout</span>
-                      <span className={styles.tabular}>
-                        {jobOut.eof
-                          ? formatBytes(jobOut.nextStdoutOffset)
-                          : `streaming (${formatBytes(jobOut.nextStdoutOffset)})`}
-                      </span>
+        <div className={`${styles.actCollapse} ${expanded ? styles.actCollapseOpen : ''}`}>
+          <div className={styles.actCollapseInner}>
+            <div className={styles.cardBody}>
+              {card.kind === 'exec' || card.kind === 'job' ? (
+                <div className={styles.actTermBox}>
+                  <div className={styles.actTermBar}>
+                    <div className={styles.actTermBarLeft}>
+                      {card.shell && <span className={styles.shellTag}>{card.shell}</span>}
+                      {card.cwd && (
+                        <span className={styles.actTermCwd} title={card.cwd}>
+                          {middleTruncate(card.cwd, 44)}
+                        </span>
+                      )}
+                      {card.exitCode !== null && (
+                        <span
+                          className={`${styles.actExitPill} ${
+                            card.exitCode === 0 ? styles.actExitOk : styles.actExitErr
+                          }`}
+                        >
+                          exit {card.exitCode}
+                        </span>
+                      )}
+                      {card.jobId && <span className={styles.shellTag}>{card.jobId}</span>}
                     </div>
-                    <pre className={styles.outputPre}>{jobOut.stdout}</pre>
-                  </div>
-                )}
-                {jobOut.stderr && (
-                  <div className={styles.outputBlock}>
-                    <div className={styles.outputLabelRow}>
-                      <span>stderr</span>
-                      <span className={styles.tabular}>
-                        {formatBytes(jobOut.nextStderrOffset)}
-                      </span>
+                    <div className={styles.cardActionGroup}>
+                      {card.jobId && (
+                        <button
+                          type="button"
+                          className={`${styles.btn} ${styles.btnSm}`}
+                          disabled={loadingOut}
+                          onClick={() => onLoadJobOutput(card.jobId!)}
+                        >
+                          {loadingOut ? 'Loading...' : 'Refresh'}
+                        </button>
+                      )}
+                      {card.jobId && isRunning && (
+                        <button
+                          type="button"
+                          className={`${styles.btn} ${styles.btnSm} ${styles.btnDanger}`}
+                          disabled={killing}
+                          onClick={() => onKillJob(card.jobId!)}
+                        >
+                          {killing ? 'Killing...' : 'Kill'}
+                        </button>
+                      )}
+                      {card.refId && (
+                        <button
+                          type="button"
+                          className={`${styles.btn} ${styles.btnSm} ${styles.btnPrimary}`}
+                          onClick={() => onToggleSpillPager(card)}
+                        >
+                          {activePager.open ? 'Hide' : 'Full'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className={`${styles.btn} ${styles.btnSm}`}
+                        onClick={() => onCopy(card)}
+                      >
+                        Copy
+                      </button>
+                      <button
+                        type="button"
+                        className={`${styles.btn} ${styles.btnSm}`}
+                        onClick={() => onSendToChat(card)}
+                      >
+                        Send
+                      </button>
                     </div>
-                    <pre className={`${styles.outputPre} ${styles.outputPreErr}`}>
-                      {jobOut.stderr}
-                    </pre>
                   </div>
-                )}
-                {!jobOut.stdout && !jobOut.stderr && (
-                  <div className={styles.statusText}>No output yet.</div>
-                )}
-              </>
-            ) : card.outputPreview ? (
-              <div className={styles.outputBlock}>
-                <div className={styles.outputLabelRow}>
-                  <span>Preview</span>
-                  {card.refId && <span className={styles.mono}>{card.refId}</span>}
+
+                  {card.commandPreview && (
+                    <div className={styles.actTermCmdLine} title={card.commandPreview}>
+                      <span className={styles.actTermPrompt}>$</span>
+                      <span className={styles.actTermCmdText}>{card.commandPreview}</span>
+                    </div>
+                  )}
+
+                  {card.jobId && isRunning && (
+                    <div className={styles.jobInputRow} style={{ padding: '6px 10px' }}>
+                      <input
+                        type="text"
+                        className={styles.jobInputField}
+                        placeholder="stdin..."
+                        aria-label="Job stdin"
+                        value={jobInput}
+                        onChange={(e) => onJobInputChange(card.jobId!, e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            onSendJobInput(card.jobId!)
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className={`${styles.btn} ${styles.btnSm}`}
+                        disabled={!jobInput}
+                        onClick={() => onSendJobInput(card.jobId!)}
+                      >
+                        Send
+                      </button>
+                    </div>
+                  )}
+
+                  {jobOut ? (
+                    <div className={styles.actTermOutputWrap}>
+                      {jobOut.stdout && <FormattedOutputPre text={jobOut.stdout} />}
+                      {jobOut.stderr && <FormattedOutputPre text={jobOut.stderr} isError />}
+                      {!jobOut.stdout && !jobOut.stderr && (
+                        <div className={styles.actTermEmpty}>No output yet.</div>
+                      )}
+                    </div>
+                  ) : card.outputPreview ? (
+                    <div className={styles.actTermOutputWrap}>
+                      <FormattedOutputPre text={card.outputPreview} />
+                    </div>
+                  ) : (
+                    <div className={styles.actTermEmpty}>
+                      {loadingOut ? 'Loading...' : 'No inline output.'}
+                    </div>
+                  )}
                 </div>
-                <pre className={styles.outputPre}>{card.outputPreview}</pre>
-              </div>
-            ) : (
-              <div className={styles.statusText}>
-                {loadingOut ? 'Loading...' : 'No inline output.'}
-              </div>
-            )}
+              ) : (
+                <>
+                  <div className={styles.cardActionRow}>
+                    <div className={styles.cardMetaRow}>
+                      <span className={styles.tabular} title={formatTime(card.startedAt)}>
+                        {relativeAge}
+                      </span>
+                      <span className={styles.tabular}>{formatTime(card.startedAt)}</span>
+                      {card.cwd && (
+                        <span className={styles.actInlineCwd} title={card.cwd}>
+                          {middleTruncate(card.cwd, 36)}
+                        </span>
+                      )}
+                      {card.roundTripsSaved > 0 && (
+                        <span className={styles.tabular}>-{card.roundTripsSaved} RT</span>
+                      )}
+                      {card.refId && <span className={styles.mono}>spilled</span>}
+                    </div>
+
+                    <div className={styles.cardActionGroup}>
+                      {card.refId && (
+                        <button
+                          type="button"
+                          className={`${styles.btn} ${styles.btnSm} ${styles.btnPrimary}`}
+                          onClick={() => onToggleSpillPager(card)}
+                        >
+                          {activePager.open ? 'Hide' : 'Full'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className={`${styles.btn} ${styles.btnSm}`}
+                        onClick={() => onCopy(card)}
+                      >
+                        Copy
+                      </button>
+                      <button
+                        type="button"
+                        className={`${styles.btn} ${styles.btnSm}`}
+                        onClick={() => onSendToChat(card)}
+                      >
+                        Send
+                      </button>
+                    </div>
+                  </div>
+
+                  {card.outputPreview ? (
+                    <div className={styles.outputBlock}>
+                      <FormattedOutputPre text={card.outputPreview} />
+                    </div>
+                  ) : (
+                    <div className={styles.statusText}>No inline preview.</div>
+                  )}
+                </>
+              )}
 
             {card.refId && activePager.open && (
               <div className={styles.pagerBox}>
@@ -530,14 +614,13 @@ const ActivityRow: React.FC<ActivityRowProps> = React.memo(
                     {activePager.error}
                   </div>
                 ) : activePager.page ? (
-                  <pre className={styles.outputPre}>
-                    {activePager.page.content || '(No matching lines)'}
-                  </pre>
+                  <FormattedOutputPre text={activePager.page.content || '(No matching lines)'} />
                 ) : null}
               </div>
             )}
+            </div>
           </div>
-        )}
+        </div>
       </article>
     )
   },

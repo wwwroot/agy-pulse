@@ -1,3 +1,4 @@
+import { truncateMiddle, waterFill } from '../server/output-compactor.ts'
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import {
   CallToolRequestSchema,
@@ -215,7 +216,8 @@ export const TOOL_DEFINITIONS: Tool[] = [
         },
         pattern: {
           type: 'string',
-          description: 'Glob pattern or grep regex (required for glob/grep/fuzzy; glob also accepts string[] at runtime).',
+          description:
+            'Glob pattern (defaults to "**/*" when omitted for glob; accepts string[] at runtime) or grep/fuzzy query.',
         },
         path: { type: 'string', description: 'Search root dir/file or git scope path.' },
         glob: {
@@ -343,17 +345,24 @@ export const TOOL_DEFINITIONS: Tool[] = [
   {
     name: 'pulse_exec',
     description:
-      'Structured workspace shell execution (command XOR script_path) with multi-shell routing, env hygiene, JSON digest, spillover cache, and timeout auto-promotion.',
+      'Structured workspace shell execution (command XOR script_path XOR parallel commands[]) with multi-shell routing, env hygiene, smart/JSON digest, spillover cache, and timeout auto-promotion.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
       required: ['description'],
       properties: {
-        description: { type: 'string', description: 'Short 4–10 word summary of the command.' },
-        command: { type: 'string', description: 'Shell command string (XOR script_path).' },
+        description: { type: 'string', description: 'Short 4–10 word summary of the command(s).' },
+        command: { type: 'string', description: 'Shell command string (XOR script_path / commands).' },
+        commands: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'Run 1–16 independent foreground shell commands in parallel in one tool call (XOR command / script_path).',
+        },
         script_path: {
           type: 'string',
-          description: 'Workspace script path; prefer for multi-line/quoted/non-ASCII scripts (XOR command).',
+          description:
+            'Workspace script path; prefer for multi-line/quoted/non-ASCII scripts (XOR command / commands).',
         },
         shell: {
           type: 'string',
@@ -477,6 +486,7 @@ const READ_DOC_ALLOWED_KEYS = [
 const EXEC_ALLOWED_KEYS = [
   'description',
   'command',
+  'commands',
   'script_path',
   'shell',
   'workdir',
@@ -895,6 +905,8 @@ async function handleOpsSearch(
         )
       }
     }
+  } else if (action === 'glob' && args.pattern === undefined) {
+    pattern = '**/*'
   } else if (typeof args.pattern === 'string') {
     if (args.pattern.length === 0) {
       return formatFailure(
@@ -1351,18 +1363,40 @@ async function handleOpsExec(
   const scriptRes = optionalString(args, 'script_path', toolName)
   if (!scriptRes.ok) return formatFailure(toolName, scriptRes.failure)
 
+  let commandsList: string[] | undefined
+  if (args.commands !== undefined) {
+    if (
+      !Array.isArray(args.commands) ||
+      args.commands.length === 0 ||
+      args.commands.length > 16 ||
+      !args.commands.every((c) => typeof c === 'string' && c.trim().length > 0)
+    ) {
+      return formatFailure(
+        toolName,
+        invalidArgFailure(
+          toolName,
+          'Parameter "commands" must be a non-empty array of 1–16 non-empty command strings.',
+          'Provide 1–16 non-empty strings in "commands".',
+        ),
+      )
+    }
+    commandsList = args.commands as string[]
+  }
+
   const hasCommand = cmdRes.value !== undefined && cmdRes.value.trim().length > 0
   const hasScript = scriptRes.value !== undefined && scriptRes.value.trim().length > 0
+  const hasCommands = commandsList !== undefined
+  const modeCount = Number(hasCommand) + Number(hasScript) + Number(hasCommands)
 
-  if (hasCommand === hasScript) {
+  if (modeCount !== 1) {
     return formatFailure(
       toolName,
       invalidArgFailure(
         toolName,
-        hasCommand
-          ? 'Parameters "command" and "script_path" are mutually exclusive.'
-          : 'Either "command" or "script_path" is required.',
-        'Specify either a non-empty "command" OR a workspace "script_path", not both.',
+        modeCount > 1
+          ? 'Parameters "command", "commands", and "script_path" are mutually exclusive.'
+          : 'One of "command", "commands", or "script_path" is required.',
+        'Specify exactly one of "command", "commands" (1–16 parallel commands), or "script_path".',
       ),
     )
   }
@@ -1406,6 +1440,71 @@ async function handleOpsExec(
       cleanEnv[k] = v
     }
     env = cleanEnv
+  }
+
+  if (hasCommands && commandsList) {
+    if (bgRes.value === true) {
+      return formatFailure(
+        toolName,
+        invalidArgFailure(
+          toolName,
+          'Parameter "run_in_background" cannot be combined with batch "commands".',
+          'Omit "run_in_background" for parallel batch execution, or start a single command in background.',
+        ),
+      )
+    }
+
+    const batchStartedAt = Date.now()
+    const baseDesc = descRes.value.trim()
+    const outcomes = await Promise.all(
+      commandsList.map((cmd, idx) =>
+        client.exec({
+          description: `${baseDesc} [${idx + 1}/${commandsList.length}]`,
+          command: cmd,
+          ...(shellRes.value !== undefined ? { shell: shellRes.value } : {}),
+          ...(workdirRes.value !== undefined ? { workdir: workdirRes.value } : {}),
+          ...(timeoutRes.value !== undefined ? { timeoutMs: timeoutRes.value } : {}),
+          ...(env !== undefined ? { env } : {}),
+          mirrorToActivity: true,
+        }),
+      ),
+    )
+    const totalWallMs = Math.max(0, Date.now() - batchStartedAt)
+    const succeededCount = outcomes.filter((o) => o.status === 'completed').length
+    const failedCount = outcomes.length - succeededCount
+
+    const bodies = outcomes.map((o) => {
+      const parts: string[] = []
+      if (o.stdout.trim().length > 0) parts.push(o.stdout.trimEnd())
+      if (o.stderr.trim().length > 0) parts.push(`[stderr]\n${o.stderr.trimEnd()}`)
+      if (parts.length === 0) parts.push('(no output)')
+      return parts.join('\n')
+    })
+
+    const BATCH_INLINE_BUDGET = 7_600
+    const bodyLengths = bodies.map((b) => Buffer.byteLength(b, 'utf8'))
+    const headerReserve = outcomes.length * 140 + 160
+    const allocs = waterFill(bodyLengths, Math.max(outcomes.length * 128, BATCH_INLINE_BUDGET - headerReserve))
+
+    const lines: string[] = [
+      `**\`[pulse_exec:batch]\`** \`total=${outcomes.length} ok=${succeededCount} failed=${failedCount} wall=${totalWallMs}ms\``,
+    ]
+    for (let i = 0; i < outcomes.length; i++) {
+      const o = outcomes[i]
+      const cmdPreview = commandsList[i].replace(/\s+/g, ' ').slice(0, 96)
+      const refNote = o.refId ? ` ref=${o.refId}` : ''
+      const jobNote = o.jobId ? ` job=${o.jobId}` : ''
+      lines.push(
+        `\n#### [${i + 1}] \`${cmdPreview}\` · \`status=${o.status} exit=${o.exitCode ?? 'null'} ${o.durationMs}ms${refNote}${jobNote}\``,
+      )
+      const fitted = truncateMiddle(bodies[i], Math.max(128, allocs[i] ?? 256))
+      lines.push('```text\n' + fitted.text + '\n```')
+    }
+
+    return {
+      content: [{ type: 'text', text: lines.join('\n') }],
+      isError: failedCount === outcomes.length,
+    }
   }
 
   const req: ExecRequest = {
@@ -1532,7 +1631,7 @@ export interface McpClientInfo {
   version?: string
 }
 
-const MCP_VERSION_FOR_STATS = '1.0.0'
+const MCP_VERSION_FOR_STATS = '1.1.0'
 const STATS_QUOTA_FAST_TIMEOUT_MS = 2_500
 
 /**

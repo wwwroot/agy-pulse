@@ -64,6 +64,7 @@ export const HealthBanner: React.FC<HealthBannerProps> = ({
   const visibleNotices = notices.filter((n) => {
     if (dismissedNoticeIds.has(n.id)) return false
     if (n.id.startsWith('quota:expiring:')) return false
+    if (n.id.startsWith('context:') || n.title.startsWith('Context window at ')) return false
     if (!workerAvailable && n.action === 'retry-worker') return false
     if (unhealthyHosts.length > 0 && n.action === 'repair-host') return false
     return true

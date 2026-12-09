@@ -248,6 +248,7 @@ fn atomic_write_file(target: &Path, bytes: &[u8]) -> WorkerResult<()> {
         ));
     }
 
+    crate::file_cache::invalidate(target);
     Ok(())
 }
 
@@ -1268,6 +1269,7 @@ pub fn handle_batch(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
                     }
                     if item.src_is_dir {
                         copy_dir_recursive(ctx, &item.src, dst, effect_on_err, 0)?;
+                        crate::file_cache::invalidate_prefix(dst);
                     } else {
                         fs::copy(&item.src, dst).map_err(|e| {
                             FailureInfo::io_error(
@@ -1276,6 +1278,7 @@ pub fn handle_batch(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
                                 effect_on_err,
                             )
                         })?;
+                        crate::file_cache::invalidate(dst);
                     }
                 }
                 BatchOpKind::Move => {
@@ -1317,6 +1320,13 @@ pub fn handle_batch(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
                             })?;
                         }
                     }
+                    if item.src_is_dir {
+                        crate::file_cache::invalidate_prefix(&item.src);
+                        crate::file_cache::invalidate_prefix(dst);
+                    } else {
+                        crate::file_cache::invalidate(&item.src);
+                        crate::file_cache::invalidate(dst);
+                    }
                 }
                 BatchOpKind::Remove => {
                     if item.src_is_dir {
@@ -1327,6 +1337,7 @@ pub fn handle_batch(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
                                 effect_on_err,
                             )
                         })?;
+                        crate::file_cache::invalidate_prefix(&item.src);
                     } else {
                         fs::remove_file(&item.src).map_err(|e| {
                             FailureInfo::io_error(
@@ -1335,6 +1346,7 @@ pub fn handle_batch(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
                                 effect_on_err,
                             )
                         })?;
+                        crate::file_cache::invalidate(&item.src);
                     }
                 }
             }

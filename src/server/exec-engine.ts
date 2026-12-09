@@ -8,14 +8,14 @@ import type { ActivityStore } from './activity-store.ts'
 import type { ConfigStore } from './config.ts'
 import { buildJsonDigest } from './json-digest.ts'
 import { JobManager, killProcessTree } from './job-manager.ts'
-import { compactTerminalStream, packFailureHeadTail } from './output-compactor.ts'
+import { compactStructuredOutput, compactTerminalStream, packFailureHeadTail } from './output-compactor.ts'
 import type { SessionManager } from './session-manager.ts'
 import type { ShellDiscovery } from './shells.ts'
 import type { SpillStore } from './spill-store.ts'
 import { estimateTokensFromBytes, type TelemetryStore } from './telemetry-store.ts'
 
 const MAX_SCRIPT_SCAN_BYTES = 512 * 1024
-const EXIT_STREAM_GRACE_MS = 250
+const EXIT_STREAM_GRACE_MS = 150
 
 export const DANGEROUS_CALLER_ENV_VARS = new Set([
   'LD_PRELOAD',
@@ -566,7 +566,7 @@ export class ExecEngine {
           const stdoutBudget = Math.max(512, config.maxInlineBytes - stderrBudget)
 
           const tOut = allowDigest
-            ? truncateUtf8(cleanStdout, stdoutBudget)
+            ? compactStructuredOutput(cleanStdout, stdoutBudget)
             : packFailureHeadTail(cleanStdout, stdoutBudget)
           const tErr = allowDigest
             ? truncateUtf8(cleanStderr, Math.max(256, stderrBudget || config.maxInlineBytes))

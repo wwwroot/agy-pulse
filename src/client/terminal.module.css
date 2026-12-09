@@ -945,6 +945,62 @@
   box-shadow: inset 0 2px 10px color-mix(in srgb, var(--term-fg) 8%, transparent);
 }
 
+.contextOrbCrack {
+  pointer-events: none;
+}
+
+.contextOrbPressure1 .contextOrbBubble {
+  animation-duration: 2.1s;
+}
+
+.contextOrbPressure2 .contextOrbWaveBack {
+  animation-duration: 3.6s;
+}
+
+.contextOrbPressure2 .contextOrbWaveFront {
+  animation-duration: 2.4s;
+}
+
+.contextOrbPressure2 .contextOrbBubble {
+  animation-duration: 1.55s;
+}
+
+.contextOrbPressure3 {
+  animation: orbPressureTremor 3.2s ease-in-out infinite;
+}
+
+.contextOrbPressure3 .contextOrbWaveBack {
+  animation-duration: 2.4s;
+}
+
+.contextOrbPressure3 .contextOrbWaveFront {
+  animation-duration: 1.6s;
+}
+
+.contextOrbPressure3 .contextOrbBubble {
+  animation-duration: 1.15s;
+}
+
+@keyframes orbPressureTremor {
+  0%,
+  82%,
+  100% {
+    transform: translate(0, 0);
+  }
+  85% {
+    transform: translate(-0.6px, 0.4px);
+  }
+  88% {
+    transform: translate(0.7px, -0.4px);
+  }
+  91% {
+    transform: translate(-0.5px, -0.3px);
+  }
+  94% {
+    transform: translate(0.4px, 0.3px);
+  }
+}
+
 .contextOrb::after {
   content: '';
   position: absolute;
@@ -971,16 +1027,12 @@
 
 .contextOrbWarnRim {
   border-color: color-mix(in srgb, var(--term-warn) 55%, var(--term-border));
-  box-shadow:
-    inset 0 2px 10px color-mix(in srgb, var(--term-warn) 14%, transparent),
-    0 0 10px color-mix(in srgb, var(--term-warn) 18%, transparent);
+  box-shadow: inset 0 2px 10px color-mix(in srgb, var(--term-warn) 14%, transparent);
 }
 
 .contextOrbErrRim {
   border-color: color-mix(in srgb, var(--term-err) 55%, var(--term-border));
-  box-shadow:
-    inset 0 2px 10px color-mix(in srgb, var(--term-err) 16%, transparent),
-    0 0 12px color-mix(in srgb, var(--term-err) 22%, transparent);
+  box-shadow: inset 0 2px 10px color-mix(in srgb, var(--term-err) 16%, transparent);
 }
 
 .contextOrbSvg {
@@ -1035,6 +1087,26 @@
 
 .contextOrbBubbleC {
   animation: pulseBubbleRise 3.8s ease-in infinite 1.8s;
+}
+
+.contextOrbBubbleD {
+  animation: pulseBubbleRise 2.3s ease-in infinite 0.3s;
+}
+
+.contextOrbBubbleE {
+  animation: pulseBubbleRise 2.1s ease-in infinite 1.1s;
+}
+
+.contextOrbBubbleF {
+  animation: pulseBubbleRise 2.5s ease-in infinite 1.6s;
+}
+
+.contextOrbBubbleG {
+  animation: pulseBubbleRise 1.7s ease-in infinite 0.5s;
+}
+
+.contextOrbBubbleH {
+  animation: pulseBubbleRise 1.85s ease-in infinite 1.25s;
 }
 
 @keyframes pulseBubbleRise {
@@ -1139,7 +1211,8 @@
   .contextLiveDot,
   .contextOrbWaveBack,
   .contextOrbWaveFront,
-  .contextOrbBubble {
+  .contextOrbBubble,
+  .contextOrbPressure3 {
     animation: none;
   }
 }
@@ -1745,6 +1818,623 @@
   border-radius: 999px;
   background: color-mix(in srgb, var(--term-ok) 65%, var(--term-fg));
   transition: width 150ms ease-out;
+}
+
+.storageBreakdownBox {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--term-border-subtle, rgba(255, 255, 255, 0.06));
+}
+
+.storageBreakdownTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.storagePeakMeta {
+  font-size: 11px;
+  color: var(--term-muted);
+}
+
+.storageBarTrack {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--term-elevated);
+  overflow: hidden;
+  gap: 1px;
+}
+
+.storageSegInst {
+  height: 100%;
+  background: var(--term-accent);
+  transition: width 220ms ease-out;
+}
+
+.storageSegChat {
+  height: 100%;
+  background: color-mix(in srgb, var(--term-ok) 78%, var(--term-accent));
+  transition: width 220ms ease-out;
+}
+
+.storageLegendRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: 11px;
+  color: var(--term-muted);
+}
+
+.storageLegendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.storageLegendItem strong {
+  color: var(--term-fg);
+  font-weight: 600;
+}
+
+.storageDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.storageDotInst {
+  background: var(--term-accent);
+}
+
+.storageDotChat {
+  background: color-mix(in srgb, var(--term-ok) 78%, var(--term-accent));
+}
+
+.storageDotFree {
+  background: var(--term-elevated);
+  box-shadow: inset 0 0 0 1px var(--term-border);
+}
+
+.quotaCardCompact {
+  padding: 0;
+}
+
+.quotaCardCompact .quotaPoolBlock {
+  padding: 12px 14px;
+  border-top: none;
+}
+
+.quotaCardCompact .quotaPoolBlock + .quotaPoolBlock {
+  border-top: 1px solid color-mix(in srgb, var(--term-border) 50%, transparent);
+}
+
+.quotaBodyCompact {
+  display: flex;
+  flex-direction: column;
+}
+
+.savingsSplitCard {
+  display: grid;
+  grid-template-columns: minmax(136px, 44%) 1fr;
+  gap: 14px;
+  align-items: stretch;
+  padding: 12px 14px;
+}
+
+.savingsSplitCard .summaryHero {
+  padding: 0;
+  gap: 6px;
+}
+
+.savingsSplitLeft {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  height: 100%;
+  padding-right: 14px;
+  border-right: 1px solid var(--term-border-subtle, rgba(255, 255, 255, 0.08));
+  min-width: 0;
+}
+
+.turnCardHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 14px;
+}
+
+.turnHeaderLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.turnOpenTabIconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  border: 1px solid var(--term-border);
+  background: transparent;
+  color: var(--term-muted);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.turnOpenTabIconBtn:hover {
+  color: var(--term-fg);
+  border-color: var(--term-accent);
+  background: color-mix(in srgb, var(--term-accent) 12%, transparent);
+}
+
+.turnCardBody {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+}
+
+.turnRowCard {
+  border: none;
+  border-top: 1px solid var(--term-border-subtle, rgba(255, 255, 255, 0.06));
+  border-radius: 0;
+  background: transparent;
+  overflow: hidden;
+  transition: background-color 140ms ease;
+}
+
+.turnRowCard:hover {
+  background: color-mix(in srgb, var(--term-fg) 2.5%, transparent);
+}
+
+.turnRowCardOpen {
+  background: var(--term-surface-elevated, rgba(255, 255, 255, 0.03));
+}
+
+.turnRowBtn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  background: transparent;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  font-size: 11.5px;
+  text-align: left;
+}
+
+.turnRowLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.turnRowIndex {
+  color: var(--term-muted);
+  font-weight: 600;
+}
+
+.turnRowTime {
+  color: var(--term-subtle);
+}
+
+.turnRowTotal {
+  color: var(--term-fg);
+  font-weight: 600;
+}
+
+.turnRowRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.turnCacheGood {
+  color: var(--term-ok);
+  text-align: right;
+}
+
+.turnCacheMuted {
+  color: var(--term-muted);
+  text-align: right;
+}
+
+.turnRowOut {
+  color: var(--term-muted);
+}
+
+.turnChevron {
+  display: inline-block;
+  font-size: 10px;
+  color: var(--term-subtle);
+  transition: transform 190ms cubic-bezier(0.2, 0.8, 0.2, 1), color 160ms ease;
+}
+
+.turnChevronOpen {
+  transform: rotate(90deg);
+  color: var(--term-fg);
+}
+
+.turnCollapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 200ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 160ms ease;
+}
+
+.turnCollapseOpen {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.turnCollapseInner {
+  overflow: hidden;
+}
+
+.turnDetailGrid {
+  padding: 8px 14px 10px;
+  border-top: 1px solid var(--term-border-subtle, rgba(255, 255, 255, 0.06));
+  display: grid;
+  grid-template-columns: 1fr auto;
+  row-gap: 4px;
+  column-gap: 12px;
+  font-size: 11px;
+}
+
+.turnDetailKey {
+  color: var(--term-muted);
+}
+
+.turnDetailVal {
+  color: var(--term-fg);
+  text-align: right;
+}
+
+.turnDetailValStrong {
+  color: var(--term-fg);
+  font-weight: 600;
+  text-align: right;
+}
+
+.turnsChartReadout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 14px 6px;
+  font-size: 11px;
+  color: var(--term-muted);
+}
+
+.turnsChartReadout strong {
+  color: var(--term-fg);
+}
+
+.turnsChartCost {
+  color: var(--term-fg);
+  font-weight: 600;
+}
+
+.turnsChartWrap {
+  padding: 0 14px 12px;
+}
+
+.turnsChartSvg {
+  display: block;
+  overflow: visible;
+}
+
+.turnStepPill {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--term-elevated);
+  color: var(--term-muted);
+  border: 1px solid var(--term-border-subtle, rgba(255, 255, 255, 0.06));
+}
+
+.turnPromptSnippet {
+  padding: 7px 14px 5px;
+  border-top: 1px solid var(--term-border-subtle, rgba(255, 255, 255, 0.06));
+  font-size: 11px;
+  color: var(--term-muted);
+  font-style: italic;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.turnSubList {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  border-top: 1px solid var(--term-border-subtle, rgba(255, 255, 255, 0.06));
+  background: color-mix(in srgb, var(--term-bg, #0b0d12) 45%, transparent);
+}
+
+.turnSubListTitle {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--term-muted);
+  padding: 6px 14px 4px;
+}
+
+.turnStepCard {
+  background: transparent;
+}
+
+.turnStepCard .turnRowBtn {
+  padding-left: 24px;
+}
+
+.actChevron {
+  display: inline-block;
+  transition: transform 190ms cubic-bezier(0.2, 0.8, 0.2, 1), color 160ms ease;
+}
+
+.actChevronOpen {
+  transform: rotate(90deg);
+  color: var(--term-fg);
+}
+
+.actCollapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 200ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 160ms ease;
+}
+
+.actCollapseOpen {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.actCollapseInner {
+  overflow: hidden;
+}
+
+.actTermBox {
+  border-radius: 6px;
+  border: 1px solid var(--term-border);
+  background: color-mix(in srgb, var(--term-bg, #090b10) 88%, var(--term-surface));
+  overflow: hidden;
+}
+
+.actTermBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: color-mix(in srgb, var(--term-elevated) 75%, transparent);
+  border-bottom: 1px solid var(--term-border-subtle, rgba(255, 255, 255, 0.07));
+  flex-wrap: wrap;
+}
+
+.actTermBarLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.actTermCwd {
+  font-family: var(--term-mono, ui-monospace, monospace);
+  font-size: 11px;
+  color: var(--term-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.actInlineCwd {
+  font-family: var(--term-mono, ui-monospace, monospace);
+  font-size: 11px;
+  color: var(--term-muted);
+}
+
+.actExitPill {
+  font-family: var(--term-mono, ui-monospace, monospace);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.actExitOk {
+  color: var(--term-ok);
+  background: color-mix(in srgb, var(--term-ok) 14%, transparent);
+}
+
+.actExitErr {
+  color: var(--term-err);
+  background: color-mix(in srgb, var(--term-err) 16%, transparent);
+}
+
+.actTermCmdLine {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 7px 10px;
+  font-family: var(--term-mono, ui-monospace, monospace);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--term-fg);
+  border-bottom: 1px solid var(--term-border-subtle, rgba(255, 255, 255, 0.06));
+  word-break: break-word;
+}
+
+.actTermPrompt {
+  color: var(--term-ok);
+  font-weight: 700;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.actTermCmdText {
+  color: var(--term-fg);
+}
+
+.actTermOutputWrap {
+  padding: 0;
+}
+
+.actTermOutputWrap .outputPre {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  margin: 0;
+}
+
+.actTermEmpty {
+  padding: 8px 10px;
+  font-size: 11px;
+  color: var(--term-muted);
+}
+
+.outputPreRich {
+  padding: 6px 0;
+}
+
+.diffLinePlain,
+.diffLineAdd,
+.diffLineDel,
+.diffLineHunk,
+.diffLineMeta {
+  display: block;
+  padding: 0 10px;
+}
+
+.diffLineAdd {
+  color: var(--term-ok);
+  background: color-mix(in srgb, var(--term-ok) 11%, transparent);
+}
+
+.diffLineDel {
+  color: var(--term-err);
+  background: color-mix(in srgb, var(--term-err) 12%, transparent);
+}
+
+.diffLineHunk {
+  color: var(--term-accent);
+  background: color-mix(in srgb, var(--term-accent) 10%, transparent);
+}
+
+.diffLineMeta {
+  color: var(--term-muted);
+  font-weight: 600;
+}
+
+.savingsUsdSub {
+  font-size: 11px;
+  color: var(--term-ok);
+  font-weight: 500;
+  margin-top: -2px;
+}
+
+.savingsMiniStats {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--term-muted);
+}
+
+.savingsMiniStats strong {
+  color: var(--term-fg);
+  font-weight: 600;
+}
+
+.savingsSplitRight {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.savingsRightHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.savingsRightTitle {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--term-fg);
+}
+
+.savingsCompactList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.savingsCompactRow {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.savingsCompactTop {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.savingsCompactName {
+  color: var(--term-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.savingsCompactVal {
+  color: var(--term-muted);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+@media (max-width: 340px) {
+  .savingsSplitCard {
+    grid-template-columns: 1fr;
+  }
+
+  .savingsSplitLeft {
+    padding-right: 0;
+    padding-bottom: 10px;
+    border-right: none;
+    border-bottom: 1px solid var(--term-border-subtle, rgba(255, 255, 255, 0.07));
+  }
 }
 
 .loadMoreLink {

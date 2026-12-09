@@ -17,6 +17,7 @@ import { HealthBanner } from './components/HealthBanner.tsx'
 import { OverviewView } from './components/OverviewView.tsx'
 import { SettingsView } from './components/SettingsView.tsx'
 import { TabBar, type ActiveView } from './components/TabBar.tsx'
+import { TurnsView } from './components/TurnsView.tsx'
 import styles from './terminal.module.css'
 import {
   acknowledgeActivities,
@@ -108,7 +109,7 @@ export const App: React.FC = () => {
 
   const [activeWorkspaceRoot, setActiveWorkspaceRoot] = useState('')
   const [platform, setPlatform] = useState('')
-  const [daemonVersion, setDaemonVersion] = useState('1.0.0')
+  const [daemonVersion, setDaemonVersion] = useState('1.1.0')
   const [workerAvailable, setWorkerAvailable] = useState(true)
   const [workerPath, setWorkerPath] = useState<string | undefined>(undefined)
   const [config, setConfig] = useState<TerminalConfig>(DEFAULT_TERMINAL_CONFIG)
@@ -852,11 +853,19 @@ export const App: React.FC = () => {
           refreshingQuotas={refreshingQuotas}
           onRefreshQuotas={() => void handleRefreshQuotas()}
           telemetry={telemetry}
+          activities={activities}
           dedupEntryCount={dedupEntryCount}
           now={now}
           onClearDedup={handleClearDedup}
           onExportSession={handleExportSession}
           onResetTelemetry={handleResetTelemetry}
+          onOpenTurnsTab={() => setActiveView('turns')}
+        />
+
+        <TurnsView
+          visible={activeView === 'turns'}
+          contextWindow={contextWindow}
+          activities={activities}
         />
 
         <ActivityView

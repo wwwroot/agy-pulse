@@ -287,14 +287,14 @@ describe('Stdio MCP Server v0.3.0 E2E (sidecars/pulse/dist/mcp-server.mjs)', () 
     if (workerBinDir) rmSync(workerBinDir, { recursive: true, force: true })
   })
 
-  it('handles initialize v1.0.0 and exposes exact 7 pulse_* tools with total schema <= 10.5 KB', async () => {
+  it('handles initialize v1.1.0 and exposes exact 7 pulse_* tools with total schema <= 10.5 KB', async () => {
     const init = await mcpClient.request('initialize', {
       protocolVersion: '2024-11-05',
       capabilities: {},
-      clientInfo: { name: 'agy-ops-verifier', version: '1.0.0' },
+      clientInfo: { name: 'agy-ops-verifier', version: '1.1.0' },
     })
     assert.equal(init.serverInfo.name, 'agy-pulse')
-    assert.equal(init.serverInfo.version, '1.0.0')
+    assert.equal(init.serverInfo.version, '1.1.0')
     assert.ok(init.capabilities.tools)
     mcpClient.notify('notifications/initialized')
 
@@ -808,8 +808,8 @@ describe('Stdio MCP Server v0.3.0 E2E (sidecars/pulse/dist/mcp-server.mjs)', () 
     const statsRes = await mcpClient.callTool('pulse_result', { action: 'stats' })
     assert.equal(statsRes.isError, undefined)
     const sc = statsRes.structuredContent
-    assert.equal(sc.daemonVersion, '1.0.0')
-    assert.equal(sc.mcpVersion, '1.0.0')
+    assert.equal(sc.daemonVersion, '1.1.0')
+    assert.equal(sc.mcpVersion, '1.1.0')
     assert.ok(sc.hostHealth && Array.isArray(sc.hostHealth.entries))
     assert.ok('contextWindow' in sc)
     if (sc.contextWindow?.available) {

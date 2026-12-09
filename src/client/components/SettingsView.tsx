@@ -374,9 +374,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                 <label className={styles.settingRow}>
                   <div className={styles.settingRowText}>
-                    <span className={styles.settingRowTitle}>Read deduplication</span>
+                    <span className={styles.settingRowTitle}>Skip duplicate file reads</span>
                     <span className={styles.settingRowSub}>
-                      Skip re-sending unchanged file ranges already read in this session.
+                      Skip re-sending unchanged file ranges already read in this chat.
                     </span>
                   </div>
                   <input
@@ -412,9 +412,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                 <label className={styles.settingRow}>
                   <div className={styles.settingRowText}>
-                    <span className={styles.settingRowTitle}>JSON structural digest</span>
+                    <span className={styles.settingRowTitle}>Smart output summary</span>
                     <span className={styles.settingRowSub}>
-                      Summarize large JSON outputs with schema preview and spillover ref.
+                      Summarize large JSON, diff, markdown, and build logs inline with a spillover ref.
                     </span>
                   </div>
                   <input
@@ -726,7 +726,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span className={styles.summaryMetricLabel}>Daemon</span>
                   <span className={styles.runtimeValueRow}>
                     <span className={`${styles.runtimeMetricValue} ${styles.tabular}`}>
-                      v{daemonVersion || '1.0.0'}
+                      v{daemonVersion || '1.1.0'}
                     </span>
                     <span className={styles.runtimeInlineSub}>{platform || 'host'}</span>
                   </span>
@@ -745,6 +745,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     >
                       {workerAvailable ? 'Ready' : 'Fallback'}
                     </span>
+                    {workerAvailable && (
+                      <span className={styles.runtimeInlineSub}>64 MiB cache</span>
+                    )}
                   </span>
                 </div>
 

@@ -509,8 +509,8 @@ fn read_single_file(
         };
     }
 
-    let raw = match fs::read(resolved) {
-        Ok(b) => b,
+    let (raw, revision) = match crate::file_cache::read_with_revision(resolved, bytes_len, mtime_ms) {
+        Ok(pair) => pair,
         Err(e) => {
             return ReadFileItemResult {
                 path: display.clone(),
@@ -538,8 +538,6 @@ fn read_single_file(
             };
         }
     };
-
-    let revision = sha256_hex(&raw);
 
     if stat_only {
         let line_count = std::str::from_utf8(&raw).ok().map(count_logical_lines);
