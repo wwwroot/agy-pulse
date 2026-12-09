@@ -8,7 +8,7 @@
   ],
   "primaryWorkspaceRoot": "C:\\projects\\agy-pulse",
   "platform": "win32",
-  "daemonVersion": "1.1.0",
+  "daemonVersion": "1.1.1",
   "workerAvailable": false,
   "workerPath": "C:\\projects\\agy-pulse\\sidecars\\pulse\\dist\\agy-pulse-worker.exe",
   "sessionId": "conv-degraded-03",

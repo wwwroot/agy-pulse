@@ -8,7 +8,7 @@ import { createDaemonClient } from './daemon-client.ts'
 import { registerTools } from './tools.ts'
 
 const SERVER_NAME = 'agy-pulse'
-const SERVER_VERSION = '1.1.0'
+const SERVER_VERSION = '1.1.1'
 const ROOTS_REQUEST_TIMEOUT_MS = 1_000
 
 function logError(message: string, err?: unknown): void {

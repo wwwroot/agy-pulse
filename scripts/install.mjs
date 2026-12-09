@@ -480,7 +480,7 @@ function runMcpHandshakeSmoke(mcpEntry, probeDir, workerBin) {
         params: {
           protocolVersion: '2024-11-05',
           capabilities: {},
-          clientInfo: { name: 'agy-pulse-doctor', version: '1.1.0' },
+          clientInfo: { name: 'agy-pulse-doctor', version: '1.1.1' },
         },
       })}\n`,
     )

@@ -455,6 +455,10 @@ export interface ConversationContextPoint {
   modelLabel?: string
   /** Estimated API-equivalent USD cost for this turn */
   turnUsd?: number
+  /** Step outcome from transcript when not normal completion */
+  status?: 'DONE' | 'ERROR' | 'CANCELED'
+  /** Provider or host error message recorded on this step */
+  error?: string
   /** Parsed created_at timestamp in ms (0 if missing) */
   ts: number
 }
@@ -492,6 +496,12 @@ export interface ConversationChatTurn {
   startedAt: number
   /** Timestamp (ms) of the final step */
   endedAt: number
+  /** Number of steps in this reply that ended with a provider/host ERROR */
+  errorCount?: number
+  /** Number of steps in this reply that were CANCELED */
+  canceledCount?: number
+  /** Most recent provider/host error message inside this reply */
+  lastError?: string
   /** Ordered individual model steps executed within this chat reply */
   steps: ConversationContextPoint[]
 }
@@ -512,6 +522,14 @@ export interface ConversationCostBreakdown {
   cacheReadPerMillion: number
   outputPerMillion: number
   estimated: boolean
+}
+
+export interface ConversationCompactionEvent {
+  turn: number
+  fromTokens: number
+  toTokens: number
+  droppedTokens: number
+  ts: number
 }
 
 export interface ConversationContextUsage {
@@ -539,6 +557,10 @@ export interface ConversationContextUsage {
   turnCount: number
   /** Context token delta vs previous turn (negative after compaction; 0 on first turn) */
   lastTurnDeltaTokens: number
+  /** Number of auto-compaction drops detected in this conversation */
+  compactionCount?: number
+  /** Individual compaction drop events detected across the conversation timeline */
+  compactions?: ConversationCompactionEvent[]
   /** Ordered turn-by-turn history (downsampled to <= 120 points preserving turn 1, peak, compaction drops, and latest) */
   timeline: ConversationContextPoint[]
   /** Per-user-message chat replies grouping their underlying model steps */

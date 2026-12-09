@@ -183,7 +183,7 @@ describe('v1.1.0 Speed & Anti-Bloat Upgrades', () => {
           AGY_PULSE_WORKSPACE_ROOT: root,
         },
       })
-      const client = new Client({ name: 'v110-test', version: '1.1.0' })
+      const client = new Client({ name: 'v110-test', version: '1.1.1' })
       await client.connect(transport)
       try {
         // 1. pulse_search(action="glob") without pattern defaults to "**/*"
@@ -274,6 +274,32 @@ describe('v1.1.0 Speed & Anti-Bloat Upgrades', () => {
       assert.equal(usage.chatTurns[1].index, 2)
       assert.equal(usage.chatTurns[1].promptPreview, 'Second question')
       assert.equal(usage.chatTurns[1].stepCount, 1)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('parseConversationTranscript captures provider ERROR and CANCELED status on steps and chat replies', () => {
+    const dir = makeTempDir('chat-errors')
+    try {
+      const tFile = join(dir, 'transcript.jsonl')
+      const lines = [
+        JSON.stringify({ type: 'USER_INPUT', created_at: '2026-12-09T13:23:00Z', content: '<USER_REQUEST>\nCheck textures\n</USER_REQUEST>' }),
+        JSON.stringify({ type: 'PLANNER_RESPONSE', status: 'DONE', model: 'gemini-4-neon-medium', created_at: '2026-12-09T13:23:10Z', input_tokens: 20_000, cache_read_tokens: 0, output_tokens: 300 }),
+        JSON.stringify({ type: 'PLANNER_RESPONSE', status: 'ERROR', error: 'response stopped due to an unspecified provider reason', model: 'gemini-4-neon-medium', created_at: '2026-12-09T13:26:57Z', input_tokens: 2_789, cache_read_tokens: 60_255, output_tokens: 13_779 }),
+        JSON.stringify({ type: 'PLANNER_RESPONSE', status: 'CANCELED', model: 'gemini-4-neon-medium', created_at: '2026-12-09T13:35:12Z', input_tokens: 63_044, cache_read_tokens: 0, output_tokens: 2_985 }),
+      ]
+      writeFileSync(tFile, `${lines.join('\n')}\n`, 'utf8')
+      const usage = readConversationContextUsage('conv-chat-errors', dir, tFile)
+      assert.ok(usage)
+      assert.equal(usage.chatTurns.length, 1)
+      const reply = usage.chatTurns[0]
+      assert.equal(reply.errorCount, 1)
+      assert.equal(reply.canceledCount, 1)
+      assert.equal(reply.lastError, 'response stopped due to an unspecified provider reason')
+      assert.equal(reply.steps[1].status, 'ERROR')
+      assert.equal(reply.steps[1].error, 'response stopped due to an unspecified provider reason')
+      assert.equal(reply.steps[2].status, 'CANCELED')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

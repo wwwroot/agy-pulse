@@ -52,7 +52,7 @@ const HEALTHZ_TIMEOUT_MS = 800
 const HEALTHZ_RETRY_DELAY_MS = 150
 const DEFAULT_HTTP_TIMEOUT_MS = 30_000
 const OPS_HTTP_TIMEOUT_MS = 60_000
-const FALLBACK_VERSION = '1.1.0'
+const FALLBACK_VERSION = '1.1.1'
 const ACTIVE_SESSION_FILENAME = 'active-session.json'
 const ACTIVE_SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000 // 30 days (supports resumed conversations across restarts)
 

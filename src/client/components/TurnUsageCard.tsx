@@ -41,6 +41,13 @@ export function computeTurnCacheHitPct(pt: ConversationContextPoint): number {
   return Math.min(100, Math.round((pt.cacheReadTokens / promptTok) * 1000) / 10)
 }
 
+export function getCacheHitClass(pct: number): string {
+  if (!Number.isFinite(pct) || pct < 20) return styles.turnCacheFatal
+  if (pct < 50) return styles.turnCacheLow
+  if (pct < 80) return styles.turnCacheMid
+  return styles.turnCacheGood
+}
+
 export function computeChatSavedTokens(
   chat: ConversationChatTurn,
   activities?: ActivityItem[],
@@ -87,6 +94,9 @@ export function resolveChatTurns(
     totalUsd: pt.turnUsd ?? 0,
     startedAt: pt.ts,
     endedAt: pt.ts,
+    ...(pt.status === 'ERROR' || pt.error ? { errorCount: 1 } : {}),
+    ...(pt.status === 'CANCELED' ? { canceledCount: 1 } : {}),
+    ...(pt.error ? { lastError: pt.error } : {}),
     steps: [pt],
   }))
 }
@@ -123,30 +133,51 @@ export const TurnRowItem: React.FC<TurnRowItemProps> = ({
   const modelName = pt.modelLabel ?? pt.model ?? fallbackModel ?? 'Model'
   const delta =
     typeof prevContextTokens === 'number' ? pt.contextTokens - prevContextTokens : null
-  const label = stepOrder !== undefined ? `Step ${stepOrder}` : `#${pt.turn}`
+  const label = stepOrder !== undefined ? String(stepOrder) : `#${pt.turn}`
+  const isError = pt.status === 'ERROR' || Boolean(pt.error)
+  const isCanceled = !isError && pt.status === 'CANCELED'
+  const stepMeta = [timeLabel, stepDur].filter(Boolean).join(' · ')
 
   return (
     <div
       className={`${styles.turnRowCard} ${compact ? styles.turnStepCard : ''} ${
-        isOpen ? styles.turnRowCardOpen : ''
-      }`}
+        isError ? styles.turnRowCardError : ''
+      } ${isOpen ? styles.turnRowCardOpen : ''}`}
     >
       <button
         type="button"
         className={styles.turnRowBtn}
         onClick={onToggle}
         aria-expanded={isOpen}
+        title={pt.error || (stepOrder !== undefined ? `Step ${stepOrder}` : label)}
       >
-        <span className={`${styles.turnRowLeft} ${styles.tabular}`}>
-          <span className={styles.turnRowIndex}>{label}</span>
-          {timeLabel && <span className={styles.turnRowTime}>{timeLabel}</span>}
-          <span className={styles.turnRowTotal}>{formatCompactNumber(pt.contextTokens)} tok</span>
-          {stepDur && <span className={styles.turnRowTime}>· {stepDur}</span>}
+        <span className={`${styles.turnRowIdentGroup} ${styles.tabular}`}>
+          <span
+            className={`${styles.turnRowIdBox} ${compact ? styles.turnRowIdBoxStep : ''} ${
+              isError ? styles.turnRowIdBoxErr : ''
+            }`}
+          >
+            {label}
+          </span>
+          <span className={styles.turnRowStack}>
+            <span className={styles.turnRowPrimary}>
+              <span className={styles.turnRowTotal}>{formatCompactNumber(pt.contextTokens)} tok</span>
+              {isError && (
+                <span className={styles.turnErrBadge} title={pt.error || 'Provider error'}>
+                  error
+                </span>
+              )}
+              {isCanceled && (
+                <span className={styles.turnWarnBadge} title="Stopped before completion">
+                  stopped
+                </span>
+              )}
+            </span>
+            {stepMeta && <span className={styles.turnRowMeta}>{stepMeta}</span>}
+          </span>
         </span>
         <span className={`${styles.turnRowRight} ${styles.tabular}`}>
-          <span className={cachePct >= 80 ? styles.turnCacheGood : styles.turnCacheMuted}>
-            {cachePct}% cache
-          </span>
+          <span className={getCacheHitClass(cachePct)}>{cachePct}% cache</span>
           <span className={styles.turnRowOut}>{formatCompactNumber(pt.outputTokens)} out</span>
           <span
             aria-hidden="true"
@@ -159,6 +190,13 @@ export const TurnRowItem: React.FC<TurnRowItemProps> = ({
 
       <div className={`${styles.turnCollapse} ${isOpen ? styles.turnCollapseOpen : ''}`}>
         <div className={styles.turnCollapseInner}>
+          {(isError || isCanceled) && (
+            <div className={isError ? styles.turnErrorNotice : styles.turnWarnNotice}>
+              <strong>{isError ? 'Server error:' : 'Stopped:'}</strong>{' '}
+              {pt.error || (isError ? 'Model request failed.' : 'Step canceled before completion.')}
+            </div>
+          )}
+
           <div className={`${styles.turnDetailGrid} ${styles.tabular}`}>
             <span className={styles.turnDetailKey}>Model</span>
             <span className={styles.turnDetailValStrong}>{modelName}</span>
@@ -171,9 +209,7 @@ export const TurnRowItem: React.FC<TurnRowItemProps> = ({
             )}
 
             <span className={styles.turnDetailKey}>Cache hit</span>
-            <span className={cachePct >= 80 ? styles.turnCacheGood : styles.turnDetailVal}>
-              {cachePct}%
-            </span>
+            <span className={getCacheHitClass(cachePct)}>{cachePct}%</span>
 
             <span className={styles.turnDetailKey}>Uncached input</span>
             <span className={styles.turnDetailVal}>{uncached.toLocaleString()} tok</span>
@@ -236,29 +272,57 @@ export const ChatTurnRow: React.FC<ChatTurnRowProps> = ({
     chat.startedAt > 0 && chat.endedAt >= chat.startedAt ? chat.endedAt - chat.startedAt : 0
   const workedLabel = formatWorkedDuration(workedMs)
   const modelName = chat.modelLabel ?? chat.model ?? fallbackModel ?? 'Model'
+  const errorCount = chat.errorCount ?? 0
+  const canceledCount = chat.canceledCount ?? 0
+  const metaParts = [
+    timeLabel,
+    `${chat.stepCount} ${chat.stepCount === 1 ? 'step' : 'steps'}`,
+    workedLabel,
+  ].filter(Boolean)
 
   return (
-    <div className={`${styles.turnRowCard} ${isOpen ? styles.turnRowCardOpen : ''}`}>
+    <div
+      className={`${styles.turnRowCard} ${errorCount > 0 ? styles.turnRowCardError : ''} ${
+        isOpen ? styles.turnRowCardOpen : ''
+      }`}
+    >
       <button
         type="button"
         className={styles.turnRowBtn}
         onClick={onToggle}
         aria-expanded={isOpen}
-        title={chat.promptPreview || `#${chat.index}`}
+        title={chat.lastError || chat.promptPreview || `#${chat.index}`}
       >
-        <span className={`${styles.turnRowLeft} ${styles.tabular}`}>
-          <span className={styles.turnRowIndex}>#{chat.index}</span>
-          {timeLabel && <span className={styles.turnRowTime}>{timeLabel}</span>}
-          <span className={styles.turnRowTotal}>{formatCompactNumber(chat.totalTokens)} tok</span>
-          <span className={styles.turnStepPill}>
-            {chat.stepCount} {chat.stepCount === 1 ? 'step' : 'steps'}
-            {workedLabel ? ` · ${workedLabel}` : ''}
+        <span className={`${styles.turnRowIdentGroup} ${styles.tabular}`}>
+          <span
+            className={`${styles.turnRowIdBox} ${errorCount > 0 ? styles.turnRowIdBoxErr : ''}`}
+          >
+            #{chat.index}
+          </span>
+          <span className={styles.turnRowStack}>
+            <span className={styles.turnRowPrimary}>
+              <span className={styles.turnRowTotal}>{formatCompactNumber(chat.totalTokens)} tok</span>
+              {errorCount > 0 && (
+                <span
+                  className={styles.turnErrBadge}
+                  title={chat.lastError || `${errorCount} server error(s)`}
+                >
+                  {errorCount} err
+                </span>
+              )}
+              {errorCount === 0 && canceledCount > 0 && (
+                <span className={styles.turnWarnBadge} title="Stopped before completion">
+                  stopped
+                </span>
+              )}
+            </span>
+            {metaParts.length > 0 && (
+              <span className={styles.turnRowMeta}>{metaParts.join(' · ')}</span>
+            )}
           </span>
         </span>
         <span className={`${styles.turnRowRight} ${styles.tabular}`}>
-          <span className={chat.cacheHitPct >= 80 ? styles.turnCacheGood : styles.turnCacheMuted}>
-            {chat.cacheHitPct}% cache
-          </span>
+          <span className={getCacheHitClass(chat.cacheHitPct)}>{chat.cacheHitPct}% cache</span>
           <span className={styles.turnRowOut}>{formatCompactNumber(chat.outputTokens)} out</span>
           <span
             aria-hidden="true"
@@ -277,6 +341,21 @@ export const ChatTurnRow: React.FC<ChatTurnRowProps> = ({
             </div>
           )}
 
+          {errorCount > 0 && (
+            <div className={styles.turnErrorNotice}>
+              <strong>
+                Server error ({errorCount}×):
+              </strong>{' '}
+              {chat.lastError || 'Provider stopped response unexpectedly (host auto-retried).'}
+            </div>
+          )}
+
+          {errorCount === 0 && canceledCount > 0 && (
+            <div className={styles.turnWarnNotice}>
+              <strong>Stopped:</strong> Response canceled before completion.
+            </div>
+          )}
+
           <div className={`${styles.turnDetailGrid} ${styles.tabular}`}>
             <span className={styles.turnDetailKey}>Model</span>
             <span className={styles.turnDetailValStrong}>{modelName}</span>
@@ -291,6 +370,7 @@ export const ChatTurnRow: React.FC<ChatTurnRowProps> = ({
             <span className={styles.turnDetailKey}>Steps</span>
             <span className={styles.turnDetailVal}>
               {chat.stepCount} model {chat.stepCount === 1 ? 'call' : 'calls'}
+              {errorCount > 0 ? ` · ${errorCount} failed` : ''}
             </span>
 
             {savedTokens > 0 && (
@@ -303,9 +383,7 @@ export const ChatTurnRow: React.FC<ChatTurnRowProps> = ({
             )}
 
             <span className={styles.turnDetailKey}>Cache hit</span>
-            <span className={chat.cacheHitPct >= 80 ? styles.turnCacheGood : styles.turnDetailVal}>
-              {chat.cacheHitPct}%
-            </span>
+            <span className={getCacheHitClass(chat.cacheHitPct)}>{chat.cacheHitPct}%</span>
 
             <span className={styles.turnDetailKey}>Uncached input</span>
             <span className={styles.turnDetailVal}>
@@ -374,12 +452,26 @@ export const TurnUsageCard: React.FC<TurnUsageCardProps> = ({
 
   const chatTurns = useMemo(() => resolveChatTurns(contextWindow), [contextWindow])
   const recentChats = useMemo(() => [...chatTurns].reverse().slice(0, 5), [chatTurns])
+  const totals = useMemo(() => {
+    let totalTokens = 0
+    let totalPrompt = 0
+    let totalCacheRead = 0
+    let totalSteps = 0
+    for (const c of chatTurns) {
+      totalTokens += c.totalTokens
+      totalPrompt += c.uncachedInputTokens + c.cacheCreationInputTokens + c.cacheReadTokens
+      totalCacheRead += c.cacheReadTokens
+      totalSteps += c.stepCount
+    }
+    const cacheHitPct =
+      totalPrompt > 0 ? Math.min(100, Math.round((totalCacheRead / totalPrompt) * 1000) / 10) : 0
+    return { totalTokens, totalSteps, cacheHitPct }
+  }, [chatTurns])
 
   if (recentChats.length === 0) {
     return null
   }
 
-  const latest = recentChats[0]
   const fallbackModel = contextWindow?.modelLabel ?? contextWindow?.model
 
   return (
@@ -401,9 +493,13 @@ export const TurnUsageCard: React.FC<TurnUsageCardProps> = ({
         </div>
         <span
           className={`${styles.panelMeta} ${styles.tabular}`}
-          title={`Latest #${latest.index}: ${latest.totalTokens.toLocaleString()} total tokens across ${latest.stepCount} step(s)`}
+          title={`Total across ${chatTurns.length} replies (${totals.totalSteps} steps): ${totals.totalTokens.toLocaleString()} tokens`}
         >
-          #{latest.index} · {formatCompactNumber(latest.totalTokens)} tok · {latest.cacheHitPct}% cache
+          {chatTurns.length} {chatTurns.length === 1 ? 'reply' : 'replies'} ·{' '}
+          {formatCompactNumber(totals.totalTokens)} tok ·{' '}
+          <span className={getCacheHitClass(totals.cacheHitPct)}>
+            {totals.cacheHitPct}% cache
+          </span>
         </span>
       </div>
 

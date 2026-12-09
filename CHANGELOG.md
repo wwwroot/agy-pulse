@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.1.1
+
+### Sidecar panel
+- Surfaced provider/host `ERROR` and `CANCELED` step outcomes directly from `transcript.jsonl` on parent chat replies, nested steps, chart bars, and an automatic `Errors` filter pill in **Turns**.
+- Added 4-tier semantic coloring for **Cache hit %** (`>= 80%` green, `50–79%` amber, `20–49%` orange, `< 20%` red) across **Context window**, **Turn usage**, and **Turns**.
+- Added `Load more` pagination (`20` replies per page) to **Turns** history.
+- Redesigned Turn and step rows with a flush left gutter ID column (`#N` / step number) separated by a vertical hairline and a deeper recessed step drawer.
+- Updated the **Turn usage** card header to show cumulative chat totals instead of repeating the latest reply.
+- Added multi-compaction cycle tracking (`compactionCount` & `compactions[]`) with a soft `Compacted ×N` badge, mini full-orb cycle indicators under the Context Window orb, uniform ledger row spacing, and removed the inner clip gap on the fluid orb.
+
 ## v1.1.0
 
 ### Engine & speed

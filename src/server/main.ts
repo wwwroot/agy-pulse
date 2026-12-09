@@ -49,7 +49,7 @@ import { isRealPathWithin, resolveWorkspaceRoots, uriToFsPath } from './workspac
 const execFileAsync = promisify(execFile)
 
 const SNAPSHOT_VERSION = 1
-const DAEMON_VERSION = '1.1.0'
+const DAEMON_VERSION = '1.1.1'
 const BIND_HOST = '127.0.0.1'
 const PORT = (() => {
   const raw = process.env.ANTIGRAVITY_SIDECAR_WEB_PORT?.trim()

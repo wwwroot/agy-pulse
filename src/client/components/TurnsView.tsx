@@ -10,6 +10,7 @@ import {
   ChatTurnRow,
   computeChatSavedTokens,
   formatWorkedDuration,
+  getCacheHitClass,
   resolveChatTurns,
 } from './TurnUsageCard.tsx'
 
@@ -20,7 +21,9 @@ export interface TurnsViewProps {
 }
 
 type ChartMetric = 'total' | 'output' | 'cost'
-type TurnFilter = 'all' | 'multi_step' | 'high_out' | 'low_cache'
+type TurnFilter = 'all' | 'multi_step' | 'high_out' | 'low_cache' | 'errors'
+
+const HISTORY_PAGE_SIZE = 20
 
 const CHART_H = 148
 const DEFAULT_CHART_W = 620
@@ -45,6 +48,7 @@ function formatMetricValue(val: number, metric: ChartMetric): string {
 export const TurnsView: React.FC<TurnsViewProps> = ({ visible, contextWindow, activities }) => {
   const [metric, setMetric] = useState<ChartMetric>('total')
   const [filter, setFilter] = useState<TurnFilter>('all')
+  const [visibleCount, setVisibleCount] = useState<number>(HISTORY_PAGE_SIZE)
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null)
   const [expandedIndex, setExpandedIndex] = useState<number | null>(null)
   const chartWrapRef = useRef<HTMLDivElement | null>(null)
@@ -105,13 +109,31 @@ export const TurnsView: React.FC<TurnsViewProps> = ({ visible, contextWindow, ac
     return { yMax, bars }
   }, [chatTurns, metric, plotW])
 
+  const errorTurnCount = useMemo(
+    () => chatTurns.filter((c) => (c.errorCount ?? 0) > 0 || (c.canceledCount ?? 0) > 0).length,
+    [chatTurns],
+  )
+
   const filteredDesc = useMemo(() => {
     const rev = [...chatTurns].reverse()
     if (filter === 'all') return rev
     if (filter === 'multi_step') return rev.filter((c) => c.stepCount > 1)
     if (filter === 'high_out') return rev.filter((c) => c.outputTokens >= 2_000)
+    if (filter === 'errors') {
+      return rev.filter((c) => (c.errorCount ?? 0) > 0 || (c.canceledCount ?? 0) > 0)
+    }
     return rev.filter((c) => c.cacheHitPct < 80)
   }, [chatTurns, filter])
+
+  const visibleTurns = useMemo(
+    () => filteredDesc.slice(0, visibleCount),
+    [filteredDesc, visibleCount],
+  )
+  const remainingCount = Math.max(0, filteredDesc.length - visibleTurns.length)
+
+  useEffect(() => {
+    setVisibleCount(HISTORY_PAGE_SIZE)
+  }, [filter, contextWindow?.conversationId])
 
   const activeChat = useMemo(() => {
     if (chatTurns.length === 0) return null
@@ -190,8 +212,18 @@ export const TurnsView: React.FC<TurnsViewProps> = ({ visible, contextWindow, ac
                     {' · '}
                     {formatCompactNumber(activeChat.totalTokens)} tok
                     {' · '}
-                    {activeChat.cacheHitPct}% cache
+                    <span className={getCacheHitClass(activeChat.cacheHitPct)}>
+                      {activeChat.cacheHitPct}% cache
+                    </span>
                     {activeSaved > 0 ? ` · ~${formatCompactNumber(activeSaved)} saved` : ''}
+                    {(activeChat.errorCount ?? 0) > 0 && (
+                      <>
+                        {' · '}
+                        <span className={styles.turnCacheFatal}>
+                          {activeChat.errorCount} err
+                        </span>
+                      </>
+                    )}
                   </span>
                   {activeChat.totalUsd > 0 && (
                     <span className={styles.turnsChartCost}>{formatUsd(activeChat.totalUsd)}</span>
@@ -293,6 +325,14 @@ export const TurnsView: React.FC<TurnsViewProps> = ({ visible, contextWindow, ac
                               opacity={isActive ? 0.95 : 0.78}
                             />
                           )}
+                          {(bar.chat.errorCount ?? 0) > 0 && (
+                            <circle
+                              cx={bar.x + bar.w * 0.5}
+                              cy={Math.max(PAD_TOP - 4, bar.y - 5)}
+                              r={2.5}
+                              fill="var(--term-err)"
+                            />
+                          )}
                         </g>
                       )
                     })}
@@ -330,7 +370,8 @@ export const TurnsView: React.FC<TurnsViewProps> = ({ visible, contextWindow, ac
                       ['multi_step', 'Multi-step'],
                       ['high_out', '2K+ out'],
                       ['low_cache', '<80% cache'],
-                    ] as const
+                      ...(errorTurnCount > 0 ? ([['errors', `Errors (${errorTurnCount})`]] as const) : []),
+                    ] as ReadonlyArray<readonly [TurnFilter, string]>
                   ).map(([id, label]) => (
                     <button
                       key={id}
@@ -352,19 +393,30 @@ export const TurnsView: React.FC<TurnsViewProps> = ({ visible, contextWindow, ac
                 {filteredDesc.length === 0 ? (
                   <div className={styles.panelEmpty}>No turns match this filter.</div>
                 ) : (
-                  filteredDesc.map((chat) => (
-                    <ChatTurnRow
-                      key={chat.index}
-                      chat={chat}
-                      savedTokens={savedByIndex.get(chat.index) ?? 0}
-                      fallbackModel={fallbackModel}
-                      isOpen={expandedIndex === chat.index}
-                      onToggle={() =>
-                        setExpandedIndex((prev) => (prev === chat.index ? null : chat.index))
-                      }
-                      showNestedSteps
-                    />
-                  ))
+                  <>
+                    {visibleTurns.map((chat) => (
+                      <ChatTurnRow
+                        key={chat.index}
+                        chat={chat}
+                        savedTokens={savedByIndex.get(chat.index) ?? 0}
+                        fallbackModel={fallbackModel}
+                        isOpen={expandedIndex === chat.index}
+                        onToggle={() =>
+                          setExpandedIndex((prev) => (prev === chat.index ? null : chat.index))
+                        }
+                        showNestedSteps
+                      />
+                    ))}
+                    {remainingCount > 0 && (
+                      <button
+                        type="button"
+                        className={styles.turnLoadMoreBtn}
+                        onClick={() => setVisibleCount((prev) => prev + HISTORY_PAGE_SIZE)}
+                      >
+                        Load more ({remainingCount} remaining)
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
             </div>

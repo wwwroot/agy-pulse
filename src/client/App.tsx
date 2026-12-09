@@ -109,7 +109,7 @@ export const App: React.FC = () => {
 
   const [activeWorkspaceRoot, setActiveWorkspaceRoot] = useState('')
   const [platform, setPlatform] = useState('')
-  const [daemonVersion, setDaemonVersion] = useState('1.1.0')
+  const [daemonVersion, setDaemonVersion] = useState('1.1.1')
   const [workerAvailable, setWorkerAvailable] = useState(true)
   const [workerPath, setWorkerPath] = useState<string | undefined>(undefined)
   const [config, setConfig] = useState<TerminalConfig>(DEFAULT_TERMINAL_CONFIG)

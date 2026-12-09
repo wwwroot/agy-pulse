@@ -3,6 +3,7 @@ import { getGoogleAiPlan } from '../../shared/pricing.ts'
 import type { ConversationContextUsage, GoogleAiPlanId } from '../../shared/types.ts'
 import styles from '../terminal.module.css'
 import { formatCompactNumber, formatUsd } from '../utils/format.ts'
+import { getCacheHitClass } from './TurnUsageCard.tsx'
 
 export interface ContextWindowCardProps {
   contextWindow: ConversationContextUsage | null
@@ -124,9 +125,30 @@ export const ContextWindowCard: React.FC<ContextWindowCardProps> = ({
     return { inst, chat, free, instPct, chatPct, hasLimit: limit !== null }
   }, [contextWindow])
 
-  const wasCompacted =
-    hasContext &&
-    contextWindow!.peakContextTokens > Math.max(0, contextWindow!.contextTokens) * 1.15
+  const compactions = hasContext && Array.isArray(contextWindow!.compactions)
+    ? contextWindow!.compactions
+    : []
+  const compactionCount =
+    hasContext && typeof contextWindow!.compactionCount === 'number' && contextWindow!.compactionCount > 0
+      ? contextWindow!.compactionCount
+      : hasContext &&
+          contextWindow!.peakContextTokens > Math.max(0, contextWindow!.contextTokens) * 1.15
+        ? 1
+        : 0
+  const wasCompacted = compactionCount > 0
+  const compactionTitle =
+    compactions.length > 0
+      ? `Compacted ${compactionCount}×: ` +
+        compactions
+          .map(
+            (c, i) =>
+              `#${i + 1} (turn ${c.turn}: ${formatCompactNumber(c.fromTokens)} → ${formatCompactNumber(c.toTokens)})`,
+          )
+          .join(' · ')
+      : `Peak ${formatCompactNumber(contextWindow?.peakContextTokens ?? 0)} → ${formatCompactNumber(contextWindow?.contextTokens ?? 0)} after auto-compaction`
+
+  const visibleCompactionOrbs = Math.min(compactionCount, 6)
+  const extraCompactions = Math.max(0, compactionCount - visibleCompactionOrbs)
 
   const deltaInfo = hasContext
     ? formatSignedDelta(contextWindow!.lastTurnDeltaTokens, contextWindow!.contextTokens)
@@ -151,25 +173,27 @@ export const ContextWindowCard: React.FC<ContextWindowCardProps> = ({
       ) : (
         <>
           <div className={styles.contextTopZone}>
-            <div
-              className={`${styles.contextOrb} ${
-                severity === 'err'
-                  ? styles.contextOrbErrRim
-                  : severity === 'warn'
-                    ? styles.contextOrbWarnRim
-                    : ''
-              } ${
-                pressureTier === 3
-                  ? styles.contextOrbPressure3
-                  : pressureTier === 2
-                    ? styles.contextOrbPressure2
-                    : pressureTier === 1
-                      ? styles.contextOrbPressure1
+            <div className={styles.contextOrbColumn}>
+              <div
+                className={`${styles.contextOrb} ${
+                  severity === 'err'
+                    ? styles.contextOrbErrRim
+                    : severity === 'warn'
+                      ? styles.contextOrbWarnRim
                       : ''
-              }`}
-              role="img"
-              aria-label={`Context window ${orbState.centerValue}`}
-            >
+                } ${
+                  pressureTier === 3
+                    ? styles.contextOrbPressure3
+                    : pressureTier === 2
+                      ? styles.contextOrbPressure2
+                      : pressureTier === 1
+                        ? styles.contextOrbPressure1
+                        : ''
+                }`}
+                role="img"
+                aria-label={`Context window ${orbState.centerValue}${compactionCount > 0 ? `, compacted ${compactionCount} times` : ''}`}
+                title={compactionCount > 0 ? compactionTitle : undefined}
+              >
               <svg
                 className={styles.contextOrbSvg}
                 viewBox="0 0 100 100"
@@ -177,7 +201,7 @@ export const ContextWindowCard: React.FC<ContextWindowCardProps> = ({
               >
                 <defs>
                   <clipPath id={orbClipId}>
-                    <circle cx="50" cy="50" r="49" />
+                    <circle cx="50" cy="50" r="50" />
                   </clipPath>
 
                   <linearGradient id={orbGradId} x1="12%" y1="92%" x2="88%" y2="8%">
@@ -306,9 +330,9 @@ export const ContextWindowCard: React.FC<ContextWindowCardProps> = ({
                 <circle
                   cx="50"
                   cy="50"
-                  r="48.5"
+                  r="49.5"
                   fill="none"
-                  stroke="rgba(255, 255, 255, 0.1)"
+                  stroke="rgba(255, 255, 255, 0.08)"
                   strokeWidth="1"
                 />
 
@@ -383,10 +407,46 @@ export const ContextWindowCard: React.FC<ContextWindowCardProps> = ({
               </div>
             </div>
 
+            {visibleCompactionOrbs > 0 && (
+              <div
+                className={styles.contextCompactionRow}
+                title={compactionTitle}
+                aria-label={`Compacted ${compactionCount} times`}
+              >
+                {Array.from({ length: visibleCompactionOrbs }, (_, idx) => {
+                  const ev = compactions[idx]
+                  const evTitle = ev
+                    ? `Compaction #${idx + 1} (turn ${ev.turn}): ${formatCompactNumber(ev.fromTokens)} → ${formatCompactNumber(ev.toTokens)}`
+                    : compactionTitle
+                  return (
+                    <span
+                      key={idx}
+                      className={styles.contextMiniFullOrb}
+                      title={evTitle}
+                    />
+                  )
+                })}
+                {extraCompactions > 0 && (
+                  <span className={`${styles.contextCompactionMore} ${styles.tabular}`}>
+                    +{extraCompactions}
+                  </span>
+                )}
+              </div>
+            )}
+            </div>
+
             <div className={styles.contextLedgerWrap}>
               <div className={styles.contextLedgerHeader}>
                 <div className={styles.contextTitleGroup}>
                   <span className={styles.contextTitle}>Context window</span>
+                  {wasCompacted && (
+                    <span
+                      className={styles.contextCompactedBadge}
+                      title={compactionTitle}
+                    >
+                      Compacted ×{compactionCount}
+                    </span>
+                  )}
                 </div>
                 {(contextWindow!.modelLabel || contextWindow!.model) && (
                   <span
@@ -418,21 +478,17 @@ export const ContextWindowCard: React.FC<ContextWindowCardProps> = ({
                         / {formatCompactNumber(contextWindow!.contextLimit)}
                       </span>
                     )}
-                    {wasCompacted && (
-                      <span
-                        className={styles.contextCompactedPill}
-                        title={`Peak ${formatCompactNumber(contextWindow!.peakContextTokens)} before compaction`}
-                      >
-                        Compacted
-                      </span>
-                    )}
                   </span>
                 </div>
 
                 <div className={styles.contextLedgerRow}>
                   <span className={styles.contextLedgerKey}>Cache hit</span>
                   <span className={`${styles.contextLedgerVal} ${styles.tabular}`}>
-                    <strong className={styles.contextLedgerStrong}>
+                    <strong
+                      className={`${styles.contextLedgerStrong} ${getCacheHitClass(
+                        contextWindow!.cacheHitPct,
+                      )}`}
+                    >
                       {Math.round(contextWindow!.cacheHitPct)}%
                     </strong>
                     <span className={styles.contextLedgerSub}>

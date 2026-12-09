@@ -83,7 +83,6 @@ function readStoredTranscriptPath(conversationId: string, dataDir: string): stri
       }
     }
   } catch {
-    // Ignore malformed active-session.json.
   }
 
   const registryPath = path.join(dataDir, SESSION_TRANSCRIPTS_FILENAME)
@@ -101,7 +100,6 @@ function readStoredTranscriptPath(conversationId: string, dataDir: string): stri
       }
     }
   } catch {
-    // Ignore malformed session-transcripts.json.
   }
 
   return null
@@ -165,9 +163,6 @@ export function resolveTranscriptFilePath(
   return null
 }
 
-/**
- * Estimates the context window token limit for known model families.
- */
 export function resolveModelContextLimit(model: string): {
   limit: number | null
   estimated: boolean
@@ -422,11 +417,24 @@ function ingestTranscriptLine(
 
   if (entry.type !== 'PLANNER_RESPONSE') return
 
+  const rawStatus = typeof entry.status === 'string' ? entry.status.trim().toUpperCase() : ''
+  const stepStatus: 'DONE' | 'ERROR' | 'CANCELED' | undefined =
+    rawStatus === 'ERROR' || rawStatus === 'CANCELED' ? rawStatus : undefined
+  const rawError = typeof entry.error === 'string' ? entry.error.trim() : ''
+  const stepError = rawError.length > 0 ? rawError.slice(0, 220) : undefined
+
   const inp = asNonNegativeInt(entry.input_tokens)
   const cacheCreate = asNonNegativeInt(entry.cache_creation_input_tokens)
   const cache = asNonNegativeInt(entry.cache_read_tokens)
   const out = asNonNegativeInt(entry.output_tokens)
-  if (inp === null && cacheCreate === null && cache === null && out === null) {
+  if (
+    inp === null &&
+    cacheCreate === null &&
+    cache === null &&
+    out === null &&
+    stepStatus !== 'ERROR' &&
+    !stepError
+  ) {
     return
   }
 
@@ -489,11 +497,12 @@ function ingestTranscriptLine(
       ? { model: acc.latestModel, modelLabel: formatModelLabel(acc.latestModel) }
       : {}),
     turnUsd: turnCost.totalUsd,
+    ...(stepStatus ? { status: stepStatus } : {}),
+    ...(stepError ? { error: stepError } : {}),
     ts: pointTs,
   }
   acc.rawPoints.push(stepPoint)
 
-  // Group model steps under the active USER_INPUT chat reply.
   const startNewChatTurn =
     acc.chatTurns.length === 0 ||
     acc.pendingPromptPreview !== undefined ||
@@ -521,6 +530,9 @@ function ingestTranscriptLine(
       totalUsd: turnCost.totalUsd,
       startedAt: acc.pendingPromptTs && acc.pendingPromptTs > 0 ? acc.pendingPromptTs : pointTs,
       endedAt: pointTs,
+      ...(stepStatus === 'ERROR' || stepError ? { errorCount: 1 } : {}),
+      ...(stepStatus === 'CANCELED' ? { canceledCount: 1 } : {}),
+      ...(stepError ? { lastError: stepError } : {}),
       steps: [stepPoint],
     })
     acc.pendingPromptPreview = undefined
@@ -551,6 +563,15 @@ function ingestTranscriptLine(
     if (pointTs > 0) {
       if (active.startedAt <= 0) active.startedAt = pointTs
       active.endedAt = pointTs
+    }
+    if (stepStatus === 'ERROR' || stepError) {
+      active.errorCount = (active.errorCount ?? 0) + 1
+    }
+    if (stepStatus === 'CANCELED') {
+      active.canceledCount = (active.canceledCount ?? 0) + 1
+    }
+    if (stepError) {
+      active.lastError = stepError
     }
     active.steps.push(stepPoint)
   }
@@ -594,6 +615,27 @@ function buildUsageFromAccumulator(
         acc.rawPoints[acc.rawPoints.length - 2].contextTokens
       : 0
   const timeline = downsampleTimeline(acc.rawPoints, MAX_TIMELINE_POINTS)
+  const compactions: Array<{
+    turn: number
+    fromTokens: number
+    toTokens: number
+    droppedTokens: number
+    ts: number
+  }> = []
+  for (let i = 1; i < acc.rawPoints.length; i++) {
+    const prev = acc.rawPoints[i - 1]
+    const cur = acc.rawPoints[i]
+    const drop = prev.contextTokens - cur.contextTokens
+    if (prev.contextTokens >= 40_000 && drop >= Math.max(25_000, prev.contextTokens * 0.25)) {
+      compactions.push({
+        turn: cur.turn,
+        fromTokens: prev.contextTokens,
+        toTokens: cur.contextTokens,
+        droppedTokens: drop,
+        ts: cur.ts,
+      })
+    }
+  }
   const cacheHitPct =
     promptTokens > 0 ? Math.min(100, Math.round((acc.cacheReadTokens / promptTokens) * 100)) : 0
   const { limit: contextLimit, estimated: limitEstimated } = acc.latestModel
@@ -646,6 +688,7 @@ function buildUsageFromAccumulator(
     totalOutputTokens: acc.totalOutputTokens,
     turnCount: acc.turnCount,
     lastTurnDeltaTokens,
+    ...(compactions.length > 0 ? { compactionCount: compactions.length, compactions } : {}),
     timeline,
     chatTurns: acc.chatTurns.slice(-60),
     cost: {

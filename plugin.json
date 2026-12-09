@@ -1,7 +1,7 @@
 {
   "name": "agy-pulse",
   "displayName": "Pulse",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Native Rust workspace engine and per-conversation telemetry for Antigravity. Cuts token usage with parallel batch reads, outlines, targeted symbols, read deduplication, compact git, and spillover paging.",
   "logo": "assets/logo.svg",
   "author": {

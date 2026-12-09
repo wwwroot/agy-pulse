@@ -375,7 +375,7 @@ export function renderStatsTty(
   const sessionId = String(structured.sessionId ?? 'default')
   const sync = (structured.sync ?? {}) as Record<string, unknown>
   const mode = String(sync.mode ?? 'unknown')
-  const ver = String(structured.daemonVersion ?? sync.version ?? '1.1.0')
+  const ver = String(structured.daemonVersion ?? sync.version ?? '1.1.1')
 
   const g = gutter(
     color,
@@ -499,7 +499,7 @@ export function renderStatsTty(
   return g.end()
 }
 
-export function renderCliHelpTty(opts: ViewOpts, version = '1.1.0'): string {
+export function renderCliHelpTty(opts: ViewOpts, version = '1.1.1'): string {
   const { color } = opts
   const g = gutter(
     color,
