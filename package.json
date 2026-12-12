@@ -1,6 +1,6 @@
 {
   "name": "agy-pulse",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "High-speed Rust native ops engine with per-conversation token-savings telemetry, outline/symbol reads, compact git inspection, structured shell execution, background job supervision, and spillover result cache for Google Antigravity.",
   "type": "module",
   "private": true,
@@ -15,7 +15,9 @@
     "doctor": "node scripts/install.mjs doctor",
     "stress": "node scripts/stress-benchmark.mjs",
     "stress:quick": "node scripts/stress-benchmark.mjs --quick",
-    "install-plugin": "node scripts/install.mjs"
+    "install-plugin": "node scripts/install.mjs",
+    "update-plugin": "node scripts/install.mjs update",
+    "package-release": "node scripts/package-release.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",

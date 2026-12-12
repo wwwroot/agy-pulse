@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">agy-pulse</title>
+  <defs>
+    <linearGradient id="pulse-bell" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#67E8F9"/>
+      <stop offset="50%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#6366F1"/>
+    </linearGradient>
+    <linearGradient id="pulse-tentacle" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#818CF8"/>
+    </linearGradient>
+    <radialGradient id="pulse-aura" cx="50%" cy="46%" r="44%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="pulse-glow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="10" stdDeviation="9" flood-color="#38BDF8" flood-opacity="0.32"/>
+    </filter>
+    <style>
+      .jelly {
+        transform-origin: 128px 128px;
+        animation: jellyFloat 3.4s ease-in-out infinite;
+      }
+      .bell {
+        transform-origin: 128px 118px;
+        animation: bellPulse 3.4s ease-in-out infinite;
+      }
+      .aura {
+        transform-origin: 128px 118px;
+        animation: auraPulse 3.4s ease-in-out infinite;
+      }
+      .t-left {
+        transform-origin: 94px 146px;
+        animation: swayLeft 3.4s ease-in-out infinite;
+      }
+      .t-mid {
+        transform-origin: 128px 144px;
+        animation: swayMid 3.4s ease-in-out infinite;
+      }
+      .t-right {
+        transform-origin: 162px 146px;
+        animation: swayRight 3.4s ease-in-out infinite;
+      }
+      @keyframes jellyFloat {
+        0%, 100% { transform: translateY(4px); }
+        45% { transform: translateY(-7px); }
+      }
+      @keyframes bellPulse {
+        0%, 100% { transform: scale(1, 1); }
+        32% { transform: scale(1.045, 0.945); }
+        62% { transform: scale(0.975, 1.03); }
+      }
+      @keyframes auraPulse {
+        0%, 100% { opacity: 0.45; transform: scale(0.94); }
+        45% { opacity: 0.95; transform: scale(1.08); }
+      }
+      @keyframes swayLeft {
+        0%, 100% { transform: rotate(0deg) scaleY(1); }
+        35% { transform: rotate(5deg) scaleY(0.96); }
+        70% { transform: rotate(-4deg) scaleY(1.03); }
+      }
+      @keyframes swayMid {
+        0%, 100% { transform: rotate(0deg) scaleY(1); }
+        40% { transform: rotate(-3.5deg) scaleY(1.04); }
+        75% { transform: rotate(3.5deg) scaleY(0.96); }
+      }
+      @keyframes swayRight {
+        0%, 100% { transform: rotate(0deg) scaleY(1); }
+        35% { transform: rotate(-5deg) scaleY(0.96); }
+        70% { transform: rotate(4deg) scaleY(1.03); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .jelly, .bell, .aura, .t-left, .t-mid, .t-right { animation: none; }
+      }
+    </style>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="#0B0F1A"/>
+  <circle class="aura" cx="128" cy="118" r="88" fill="url(#pulse-aura)"/>
+  <g class="jelly" filter="url(#pulse-glow)">
+    <g class="bell">
+      <path fill="url(#pulse-bell)" d="M58 130C58 82 88 50 128 50C168 50 198 82 198 130C198 138 190 142 180 138C166 132 148 130 128 130C108 130 90 132 76 138C66 142 58 138 58 130Z"/>
+      <path fill="#FFFFFF" fill-opacity="0.32" d="M84 112C86 84 104 66 128 64C112 76 104 94 102 116C94 116 88 114 84 112Z"/>
+    </g>
+    <path class="t-left" fill="none" stroke="url(#pulse-tentacle)" stroke-width="11" stroke-linecap="round" d="M94 146C86 166 102 180 92 202"/>
+    <path class="t-mid" fill="none" stroke="#67E8F9" stroke-width="12" stroke-linecap="round" d="M128 144C136 166 120 184 128 208"/>
+    <path class="t-right" fill="none" stroke="url(#pulse-tentacle)" stroke-width="11" stroke-linecap="round" d="M162 146C170 166 154 180 164 202"/>
+  </g>
+</svg>

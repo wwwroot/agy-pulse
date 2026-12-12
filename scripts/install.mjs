@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import {
   chmodSync,
@@ -480,7 +480,7 @@ function runMcpHandshakeSmoke(mcpEntry, probeDir, workerBin) {
         params: {
           protocolVersion: '2024-11-05',
           capabilities: {},
-          clientInfo: { name: 'agy-pulse-doctor', version: '1.1.1' },
+          clientInfo: { name: 'agy-pulse-doctor', version: '1.1.2' },
         },
       })}\n`,
     )
@@ -776,6 +776,96 @@ async function cmdDoctor(argv) {
   console.log(`\n[agy-pulse doctor] All ${checks.length} checks passed.`)
 }
 
+function compareSemverSimple(a, b) {
+  const parse = (v) =>
+    String(v ?? '')
+      .trim()
+      .replace(/^v/i, '')
+      .split('-')[0]
+      .split('.')
+      .map((n) => Number(n) || 0)
+  const pa = parse(a)
+  const pb = parse(b)
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) > (pb[i] ?? 0) ? 1 : -1
+  }
+  return 0
+}
+
+async function fetchLatestGithubRelease(currentVersion) {
+  const url = 'https://api.github.com/repos/wwwroot/agy-pulse/releases/latest'
+  const res = await fetch(url, {
+    headers: {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': `agy-pulse/${currentVersion}`,
+    },
+    signal: AbortSignal.timeout(8_000),
+  })
+  if (!res.ok) {
+    throw new Error(`GitHub API HTTP ${res.status}`)
+  }
+  const data = await res.json()
+  const tag = typeof data?.tag_name === 'string' ? data.tag_name.trim() : ''
+  const latestVersion = tag.replace(/^v/i, '')
+  if (!latestVersion) throw new Error('Release tag_name missing')
+  return {
+    latestVersion,
+    releaseUrl:
+      typeof data?.html_url === 'string'
+        ? data.html_url
+        : `https://github.com/wwwroot/agy-pulse/releases/tag/v${latestVersion}`,
+  }
+}
+
+async function cmdUpdate(argv) {
+  const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf-8'))
+  const currentVersion = pkg.version || '0.0.0'
+  const checkOnly = argv.includes('--check')
+  const force = argv.includes('--force')
+
+  let latest = null
+  try {
+    latest = await fetchLatestGithubRelease(currentVersion)
+    const cmp = compareSemverSimple(latest.latestVersion, currentVersion)
+    if (cmp > 0) {
+      console.log(
+        `[update] New release available: v${latest.latestVersion} (current v${currentVersion}) — ${latest.releaseUrl}`,
+      )
+    } else {
+      console.log(`[update] Local repo is already at v${currentVersion} (latest GitHub release: v${latest.latestVersion}).`)
+    }
+  } catch (err) {
+    console.warn(`[update] Could not query GitHub Releases: ${err instanceof Error ? err.message : String(err)}`)
+  }
+
+  if (checkOnly) return
+
+  if (!existsSync(join(ROOT, '.git'))) {
+    console.error(
+      `[update] ${ROOT} is not a git clone. Download the latest release from ${latest?.releaseUrl || 'https://github.com/wwwroot/agy-pulse/releases'}`,
+    )
+    process.exit(1)
+  }
+
+  const dirty = execFileSync('git', ['status', '--porcelain'], { cwd: ROOT, encoding: 'utf-8' }).trim()
+  if (dirty && !force) {
+    console.error('[update] Working tree has uncommitted changes. Commit/stash them or pass --force.')
+    process.exit(1)
+  }
+
+  console.log('[update] Pulling latest changes from origin (git pull --ff-only)...')
+  execFileSync('git', ['pull', '--ff-only'], { cwd: ROOT, stdio: 'inherit' })
+
+  const npmCmd = IS_WIN ? 'npm.cmd' : 'npm'
+  console.log('[update] Rebuilding agy-pulse (npm run build)...')
+  execFileSync(npmCmd, ['run', 'build'], { cwd: ROOT, stdio: 'inherit', shell: IS_WIN })
+
+  console.log('[update] Installing updated plugin bundle...')
+  const installArgs = argv.filter((a) => a !== '--check' && a !== '--force')
+  await cmdInstall(installArgs)
+  console.log('[update] Done. Reload Antigravity to activate the updated version.')
+}
+
 const rawArgs = process.argv.slice(2)
 const sub = rawArgs[0] && !rawArgs[0].startsWith('-') ? rawArgs[0] : 'install'
 const subArgs = rawArgs[0] && !rawArgs[0].startsWith('-') ? rawArgs.slice(1) : rawArgs
@@ -783,6 +873,9 @@ const subArgs = rawArgs[0] && !rawArgs[0].startsWith('-') ? rawArgs.slice(1) : r
 switch (sub) {
   case 'install':
     await cmdInstall(subArgs)
+    break
+  case 'update':
+    await cmdUpdate(subArgs)
     break
   case 'doctor':
   case 'status':
@@ -796,7 +889,7 @@ switch (sub) {
     break
   default:
     console.error(
-      `[agy-pulse] Unknown subcommand "${sub}". Use: install | doctor | status | config | uninstall`,
+      `[agy-pulse] Unknown subcommand "${sub}". Use: install | update | doctor | status | config | uninstall`,
     )
     process.exit(1)
 }

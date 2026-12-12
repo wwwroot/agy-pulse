@@ -11,6 +11,7 @@ import {
   type SidecarStateSnapshot,
   type TerminalConfig,
   type TokenSavingsSummary,
+  type UpdateCheckSnapshot,
 } from '../shared/types.ts'
 import { ActivityView } from './components/ActivityView.tsx'
 import { HealthBanner } from './components/HealthBanner.tsx'
@@ -21,7 +22,9 @@ import { TurnsView } from './components/TurnsView.tsx'
 import styles from './terminal.module.css'
 import {
   acknowledgeActivities,
+  checkForUpdates,
   clearDedupCache,
+  copyToClipboard,
   exportSessionReport,
   fetchFixtureSnapshot,
   fetchLiveEvents,
@@ -30,6 +33,7 @@ import {
   fetchState,
   getConversationId,
   getFixtureParam,
+  installPluginUpdate,
   isAbortError,
   patchConfig,
   refreshQuotas,
@@ -109,7 +113,7 @@ export const App: React.FC = () => {
 
   const [activeWorkspaceRoot, setActiveWorkspaceRoot] = useState('')
   const [platform, setPlatform] = useState('')
-  const [daemonVersion, setDaemonVersion] = useState('1.1.1')
+  const [daemonVersion, setDaemonVersion] = useState('1.1.2')
   const [workerAvailable, setWorkerAvailable] = useState(true)
   const [workerPath, setWorkerPath] = useState<string | undefined>(undefined)
   const [config, setConfig] = useState<TerminalConfig>(DEFAULT_TERMINAL_CONFIG)
@@ -122,6 +126,7 @@ export const App: React.FC = () => {
   const [dedupEntryCount, setDedupEntryCount] = useState(0)
   const [quotas, setQuotas] = useState<QuotaSnapshot | null>(null)
   const [hostHealth, setHostHealth] = useState<HostHealthSnapshot | null>(null)
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckSnapshot | null>(null)
   const [notices, setNotices] = useState<SidecarNotice[]>([])
   const [dismissedNoticeIds, setDismissedNoticeIds] = useState<Set<string>>(() => new Set())
 
@@ -133,6 +138,8 @@ export const App: React.FC = () => {
   const [wsFallbackActive, setWsFallbackActive] = useState(false)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [refreshingQuotas, setRefreshingQuotas] = useState(false)
+  const [checkingUpdates, setCheckingUpdates] = useState(false)
+  const [installingUpdate, setInstallingUpdate] = useState(false)
   const [repairingHost, setRepairingHost] = useState(false)
   const [repairedHint, setRepairedHint] = useState<string | null>(null)
   const [now, setNow] = useState<number>(() =>
@@ -212,6 +219,9 @@ export const App: React.FC = () => {
       }
       if (snapshot.hostHealth !== undefined) {
         setHostHealth(snapshot.hostHealth ?? null)
+      }
+      if ('updateInfo' in snapshot) {
+        setUpdateInfo(snapshot.updateInfo ?? null)
       }
       if (Array.isArray(snapshot.notices)) {
         setNotices(snapshot.notices)
@@ -797,6 +807,63 @@ export const App: React.FC = () => {
     [isFixtureMode, scope, effectiveSessionId, showToast],
   )
 
+  const handleCheckForUpdates = useCallback(async () => {
+    if (isFixtureMode || checkingUpdates) return
+    setCheckingUpdates(true)
+    try {
+      const next = await checkForUpdates()
+      setUpdateInfo(next)
+      if (next?.error) {
+        showToast(`Update check failed: ${next.error}`, true)
+      } else if (next?.updateAvailable && next.latestVersion) {
+        showToast(`Pulse v${next.latestVersion} available on GitHub`)
+        void refreshState()
+      } else if (next) {
+        showToast(`Up to date (v${next.currentVersion})`)
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to check for updates', true)
+    } finally {
+      setCheckingUpdates(false)
+    }
+  }, [isFixtureMode, checkingUpdates, showToast, refreshState])
+
+  const handleInstallUpdate = useCallback(async () => {
+    if (isFixtureMode || installingUpdate) return
+    setInstallingUpdate(true)
+    try {
+      const res = await installPluginUpdate()
+      if (!res.ok) {
+        showToast(res.error || 'Update failed', true)
+        return
+      }
+      if (res.reloadRequired && res.toVersion) {
+        setRepairedHint(`Updated Pulse to v${res.toVersion} — reload Antigravity to activate.`)
+        setDismissedNoticeIds((prev) => {
+          const next = new Set(prev)
+          next.add(`update:available:${res.toVersion}`)
+          return next
+        })
+        showToast(`Updated to v${res.toVersion} (SHA-256 verified)`)
+      } else {
+        showToast(`Already up to date (v${res.fromVersion})`)
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Update installation failed', true)
+    } finally {
+      setInstallingUpdate(false)
+    }
+  }, [isFixtureMode, installingUpdate, showToast])
+
+  const handleCopyNoticeCommand = useCallback(
+    (command: string) => {
+      void copyToClipboard(command).then((ok) => {
+        showToast(ok ? `Copied: ${command}` : 'Failed to copy command', !ok)
+      })
+    },
+    [showToast],
+  )
+
   const handleDismissNotice = useCallback((id: string) => {
     setDismissedNoticeIds((prev) => {
       const next = new Set(prev)
@@ -830,6 +897,7 @@ export const App: React.FC = () => {
         workerPath={workerPath}
         hostHealth={hostHealth}
         repairingHost={repairingHost}
+        installingUpdate={installingUpdate}
         repairedHint={repairedHint}
         notices={notices}
         dismissedNoticeIds={dismissedNoticeIds}
@@ -837,6 +905,8 @@ export const App: React.FC = () => {
         onRetrySync={() => void refreshState()}
         onRefreshQuotas={() => void handleRefreshQuotas()}
         onRepairHost={() => void handleRepairHost()}
+        onInstallUpdate={() => void handleInstallUpdate()}
+        onCopyNoticeCommand={handleCopyNoticeCommand}
         onDismissRepairedHint={() => setRepairedHint(null)}
         onDismissNotice={handleDismissNotice}
       />
@@ -890,6 +960,11 @@ export const App: React.FC = () => {
           workerAvailable={workerAvailable}
           workerPath={workerPath}
           dedupEntryCount={dedupEntryCount}
+          updateInfo={updateInfo}
+          checkingUpdates={checkingUpdates}
+          installingUpdate={installingUpdate}
+          onCheckForUpdates={handleCheckForUpdates}
+          onInstallUpdate={handleInstallUpdate}
           onPatchConfig={handlePatchConfig}
           onResetConfig={handleResetConfig}
           onRefreshShells={handleRefreshShells}

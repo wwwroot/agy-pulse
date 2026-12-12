@@ -78,6 +78,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Build and package runtime bundle
+        shell: bash
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          npm ci
+          node scripts/build.mjs --skip-rust
+          node scripts/package-release.mjs --version "$TAG_NAME" --out release-assets
+
       - name: Download worker artifacts
         uses: actions/download-artifact@v4
         with:
@@ -88,13 +103,15 @@ jobs:
         shell: bash
         run: |
           cd release-assets
-          sha256sum agy-pulse-worker-* > SHA256SUMS.txt
+          sha256sum agy-pulse-runtime-*.tar.gz agy-pulse-worker-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: release-assets/agy-pulse-worker-*
+          subject-path: |
+            release-assets/agy-pulse-runtime-*.tar.gz
+            release-assets/agy-pulse-worker-*
 
       - name: Build release notes
         shell: bash
@@ -145,6 +162,7 @@ jobs:
         with:
           body_path: release-notes.md
           files: |
+            release-assets/agy-pulse-runtime-*.tar.gz
             release-assets/agy-pulse-worker-*
             release-assets/SHA256SUMS.txt
           generate_release_notes: true

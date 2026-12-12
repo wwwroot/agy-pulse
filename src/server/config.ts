@@ -196,6 +196,7 @@ export function normalizeTerminalConfig(
       input.costPricingOverrides !== undefined
         ? asCostPricingOverrides(input.costPricingOverrides, base.costPricingOverrides)
         : { ...base.costPricingOverrides },
+    checkForUpdates: asBool(input.checkForUpdates, base.checkForUpdates),
   }
 }
 
@@ -301,6 +302,7 @@ export function validateConfigPatch(patch: unknown): ConfigValidationError[] {
     'enableJsonDigest',
     'enableCredentialFence',
     'enableDownloadGuard',
+    'checkForUpdates',
   ] as const
   for (const key of boolFields) {
     if (key in obj && typeof obj[key] !== 'boolean') {

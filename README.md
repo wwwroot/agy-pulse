@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/logo.svg" alt="agy-pulse logo" width="84" height="84" />
+  <img src="assets/logo-motion.svg" alt="agy-pulse logo" width="84" height="84" />
   <h1>agy-pulse</h1>
   <p>Fast Rust workspace tools, smaller MCP payloads, and a live usage panel for Google Antigravity.</p>
 </div>
@@ -16,7 +16,19 @@
 
 **Requirements:** Google Antigravity and Node.js 20+. Rust (`cargo`) is optional: `npm run build` compiles `agy-pulse-worker` locally when `cargo` is available, or downloads the matching prebuilt binary from GitHub Releases when it is not.
 
-### 1. Clone, build, and install
+### Option A — Ask Antigravity AI to install it (easiest)
+
+Just paste this message into any **Google Antigravity** chat:
+
+```text
+Install the agy-pulse plugin from https://github.com/wwwroot/agy-pulse into my Google Antigravity plugins folder, build it, and run npm run doctor to verify everything passes.
+```
+
+Once Antigravity finishes, restart Antigravity (or run **Reload Window**), confirm `agy-pulse` is enabled under **Plugins** in the sidebar, and click **Pulse** to open the panel.
+
+### Option B — Manual install (terminal)
+
+#### 1. Clone, build, and install
 
 **Windows (PowerShell):**
 
@@ -60,7 +72,8 @@ node scripts/install.mjs doctor --repair
 
 ### Update or uninstall
 
-- **Update:** run `git pull`, then `npm run build` and `npm run install-plugin`, then reload Antigravity.
+- **One-click update (recommended):** Pulse quietly checks GitHub Releases once per day (toggleable in **Settings -> Check for GitHub updates**) and shows an **Update now** banner whenever a new release ships — clicking it downloads the SHA-256-verified runtime bundle and updates your plugin in seconds (just reload Antigravity afterwards).
+- **CLI update:** run `npm run update-plugin` inside your cloned repo (`--check` to check without modifying files), then reload Antigravity.
 - **Uninstall:** delete `~/.gemini/config/plugins/agy-pulse` (or `.agents/plugins/agy-pulse` for a project-only install) and reload Antigravity.
 - **Installer options:** `config --tool-loading lazy|hybrid|eager` changes MCP tool loading (default is `lazy` so Antigravity does not evict tools when many plugins are installed); `config --tool-guard on|off` toggles the `PreToolUse` guard that routes built-in workspace calls to `pulse_*`.
 

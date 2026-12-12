@@ -23,6 +23,7 @@ import type {
   SidecarNotice,
   SidecarStateSnapshot,
   TerminalConfig,
+  UpdateCheckSnapshot,
   WsClientMessage,
   WsServerMessage,
 } from '../shared/types.ts'
@@ -42,14 +43,16 @@ import {
   type SessionTelemetryEvent,
 } from './session-manager.ts'
 import { ShellDiscovery } from './shells.ts'
+import { installReleaseUpdate } from './self-updater.ts'
 import { SpillStore } from './spill-store.ts'
+import { UpdateChecker } from './update-checker.ts'
 import { readJsonBody, ServerError, writeError, writeJson, writeOk } from './wire.ts'
 import { isRealPathWithin, resolveWorkspaceRoots, uriToFsPath } from './workspace.ts'
 
 const execFileAsync = promisify(execFile)
 
 const SNAPSHOT_VERSION = 1
-const DAEMON_VERSION = '1.1.1'
+const DAEMON_VERSION = '1.1.2'
 const BIND_HOST = '127.0.0.1'
 const PORT = (() => {
   const raw = process.env.ANTIGRAVITY_SIDECAR_WEB_PORT?.trim()
@@ -481,6 +484,32 @@ function triggerStaleQuotaRefreshIfNeeded(): void {
     })
 }
 const jobManager = new JobManager({ spillStore })
+const updateChecker = new UpdateChecker({ currentVersion: DAEMON_VERSION, dataDir: DATA_DIR })
+const UPDATE_BACKGROUND_MIN_RETRY_MS = 10 * 60_000
+let updateBgCheckInFlight = false
+let updateInstallInFlight = false
+let lastUpdateBgAttemptAt = 0
+
+function triggerStaleUpdateCheckIfNeeded(): void {
+  if (updateBgCheckInFlight) return
+  if (process.env.NODE_TEST_CONTEXT || process.env.AGY_PULSE_DISABLE_UPDATE_CHECK === '1') return
+  if (!configStore.get().checkForUpdates) return
+  if (!updateChecker.isStale()) return
+  const now = Date.now()
+  if (now - lastUpdateBgAttemptAt < UPDATE_BACKGROUND_MIN_RETRY_MS) return
+  lastUpdateBgAttemptAt = now
+  updateBgCheckInFlight = true
+  void updateChecker
+    .check(false)
+    .then((fresh) => {
+      notifyLiveChange()
+      broadcastWs({ type: 'state-update', state: { seq: liveSeq, updateInfo: fresh } })
+    })
+    .catch(() => {})
+    .finally(() => {
+      updateBgCheckInFlight = false
+    })
+}
 
 function getExpectedMcpServerPath(): string {
   return join(DIST_DIR, 'mcp-server.mjs')
@@ -491,6 +520,7 @@ function buildSidecarNotices(params: {
   hostHealth: HostHealthSnapshot | null
   contextWindow: ConversationContextUsage | null
   quotas: QuotaSnapshot | null
+  updateInfo: UpdateCheckSnapshot | null
 }): SidecarNotice[] {
   const notices: SidecarNotice[] = []
   const seen = new Set<string>()
@@ -540,6 +570,21 @@ function buildSidecarNotices(params: {
       level: cw.usagePct >= 90 ? 'error' : 'warn',
       title: `Context window at ${cw.usagePct.toFixed(1)}%`,
       detail: `${cw.contextTokens.toLocaleString('en-US')} / ${cw.contextLimit?.toLocaleString('en-US') ?? '?'} tokens used. Consider compacting the conversation.`,
+    })
+  }
+
+  const upd = params.updateInfo
+  if (upd?.updateAvailable && upd.latestVersion) {
+    push({
+      id: `update:available:${upd.latestVersion}`,
+      level: 'info',
+      title: `Pulse v${upd.latestVersion} available (installed v${upd.currentVersion})`,
+      detail: upd.hasRuntimeBundle
+        ? 'One-click verified update ready. Antigravity reload required after install.'
+        : 'Run "npm run update-plugin" in your agy-pulse repo or download the GitHub release.',
+      action: upd.hasRuntimeBundle ? 'install-update' : 'copy-update',
+      copyText: upd.hasRuntimeBundle ? undefined : 'npm run update-plugin',
+      href: upd.releaseUrl,
     })
   }
 
@@ -972,11 +1017,17 @@ async function buildStateSnapshot(
   } catch {
     hostHealth = null
   }
+  const cfg = configStore.get()
+  const updateInfo = cfg.checkForUpdates ? updateChecker.getCached() : null
+  if (cfg.checkForUpdates) {
+    triggerStaleUpdateCheckIfNeeded()
+  }
   const notices = buildSidecarNotices({
     workerAvailable,
     hostHealth,
     contextWindow,
     quotas,
+    updateInfo,
   })
 
   return {
@@ -985,7 +1036,7 @@ async function buildStateSnapshot(
     workspaceRoots: roots,
     primaryWorkspaceRoot: primary,
     platform: process.platform,
-    config: configStore.get(),
+    config: cfg,
     shells,
     jobs,
     activities,
@@ -1004,6 +1055,7 @@ async function buildStateSnapshot(
     projectCacheSavingsUsd: projectCost.cacheSavingsUsd,
     quotas,
     hostHealth,
+    updateInfo,
     notices,
   }
 }
@@ -1206,6 +1258,42 @@ const server = createServer(async (req, res) => {
       notifyLiveChange()
       broadcastWs({ type: 'state-update', state: { seq: liveSeq, hostHealth: result.snapshot } })
       writeOk(res, { ...result, hostHealth: result.snapshot })
+      return
+    }
+
+    if (pathname === '/api/update' && method === 'GET') {
+      const updateInfo = updateChecker.getCached()
+      writeOk(res, { updateInfo })
+      return
+    }
+
+    if (pathname === '/api/update/check' && method === 'POST') {
+      const updateInfo = await updateChecker.check(true)
+      notifyLiveChange()
+      broadcastWs({ type: 'state-update', state: { seq: liveSeq, updateInfo } })
+      writeOk(res, { updateInfo })
+      return
+    }
+
+    if (pathname === '/api/update/install' && method === 'POST') {
+      if (updateInstallInFlight) {
+        writeError(
+          res,
+          new ServerError('UPDATE_IN_PROGRESS', 'An update installation is already in progress.', 409),
+        )
+        return
+      }
+      updateInstallInFlight = true
+      try {
+        const pluginRoot = pathResolve(DIST_DIR, '..', '..', '..')
+        const result = await installReleaseUpdate({
+          currentVersion: DAEMON_VERSION,
+          targetDir: pluginRoot,
+        })
+        writeOk(res, { result, ...result })
+      } finally {
+        updateInstallInFlight = false
+      }
       return
     }
 

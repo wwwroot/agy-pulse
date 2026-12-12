@@ -96,23 +96,40 @@ function buildLineMatcher(search: string, caseInsensitive: boolean): (line: stri
   }
 }
 
+function isNoSpaceError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false
+  const code = 'code' in err ? String((err as { code?: unknown }).code) : ''
+  return code === 'ENOSPC' || code === 'EDQUOT'
+}
+
+export interface SpillStoreOptions {
+  writeFile?: (filePath: string, data: string, opts: { encoding: 'utf-8'; mode: number }) => void
+}
+
 export class SpillStore extends EventEmitter {
   readonly dataDir: string
   readonly spillsDir: string
   readonly ledgerPath: string
   private readonly getConfig: () => TerminalConfig
+  private readonly writeFileFn: (
+    filePath: string,
+    data: string,
+    opts: { encoding: 'utf-8'; mode: number },
+  ) => void
   private writesSinceGc = 0
   private index: Map<string, SpillEntrySummary> | null = null
 
   constructor(
     dataDir: string = resolveDataDir(),
     getConfig: () => TerminalConfig = () => DEFAULT_TERMINAL_CONFIG,
+    options?: SpillStoreOptions,
   ) {
     super()
     this.dataDir = dataDir
     this.spillsDir = path.join(dataDir, 'spills')
     this.ledgerPath = path.join(dataDir, 'spill-ledger.jsonl')
     this.getConfig = getConfig
+    this.writeFileFn = options?.writeFile ?? writeFileSync
   }
 
   private ensureDirs(): void {
@@ -229,17 +246,51 @@ export class SpillStore extends EventEmitter {
       totalBytes,
     }
 
-    writeFileSync(stdoutPath, stdoutText, { encoding: 'utf-8', mode: 0o600 })
-    if (stderrBytes > 0) {
-      writeFileSync(stderrPath, stderrText, { encoding: 'utf-8', mode: 0o600 })
-      if (stdoutBytes > 0) {
-        writeFileSync(combinedPath, combinedText, { encoding: 'utf-8', mode: 0o600 })
+    const writeAllFiles = () => {
+      this.writeFileFn(stdoutPath, stdoutText, { encoding: 'utf-8', mode: 0o600 })
+      if (stderrBytes > 0) {
+        this.writeFileFn(stderrPath, stderrText, { encoding: 'utf-8', mode: 0o600 })
+        if (stdoutBytes > 0) {
+          this.writeFileFn(combinedPath, combinedText, { encoding: 'utf-8', mode: 0o600 })
+        }
+      }
+      this.writeFileFn(metaPath, `${JSON.stringify(meta, null, 2)}\n`, {
+        encoding: 'utf-8',
+        mode: 0o600,
+      })
+    }
+
+    const cleanupPartialFiles = () => {
+      for (const filePath of [stdoutPath, stderrPath, combinedPath, metaPath]) {
+        try {
+          unlinkSync(filePath)
+        } catch {}
       }
     }
-    writeFileSync(metaPath, `${JSON.stringify(meta, null, 2)}\n`, {
-      encoding: 'utf-8',
-      mode: 0o600,
-    })
+
+    try {
+      writeAllFiles()
+    } catch (err) {
+      cleanupPartialFiles()
+      if (isNoSpaceError(err)) {
+        let reclaimed = { removed: 0, freedBytes: 0 }
+        try {
+          reclaimed = this.reclaimForDiskSpace(Math.max(totalBytes * 2, 1024 * 1024))
+        } catch {}
+        if (reclaimed.freedBytes > 0) {
+          try {
+            writeAllFiles()
+          } catch (retryErr) {
+            cleanupPartialFiles()
+            throw retryErr
+          }
+        } else {
+          throw err
+        }
+      } else {
+        throw err
+      }
+    }
 
     if (this.index !== null) {
       const tool =
@@ -560,6 +611,53 @@ export class SpillStore extends EventEmitter {
       removed++
     }
 
+    return { removed, freedBytes }
+  }
+
+  reclaimForDiskSpace(targetBytes: number): { removed: number; freedBytes: number } {
+    const initial = this.gc()
+    let removed = initial.removed
+    let freedBytes = initial.freedBytes
+    if (freedBytes >= targetBytes || !existsSync(this.spillsDir)) {
+      if (removed > 0) this.emit('change')
+      return { removed, freedBytes }
+    }
+
+    const entries = readdirSync(this.spillsDir)
+    const groups = new Map<string, { id: string; files: string[]; totalBytes: number; mtimeMs: number }>()
+    for (const fileName of entries) {
+      const dotIdx = fileName.indexOf('.')
+      if (dotIdx <= 0) continue
+      const id = fileName.slice(0, dotIdx)
+      const fullPath = path.join(this.spillsDir, fileName)
+      try {
+        const st = statSync(fullPath)
+        if (!st.isFile()) continue
+        let grp = groups.get(id)
+        if (!grp) {
+          grp = { id, files: [], totalBytes: 0, mtimeMs: st.mtimeMs }
+          groups.set(id, grp)
+        }
+        grp.files.push(fullPath)
+        grp.totalBytes += st.size
+        if (st.mtimeMs < grp.mtimeMs) grp.mtimeMs = st.mtimeMs
+      } catch {}
+    }
+
+    const sorted = [...groups.values()].sort((a, b) => a.mtimeMs - b.mtimeMs)
+    for (const grp of sorted) {
+      if (freedBytes >= targetBytes) break
+      for (const f of grp.files) {
+        try {
+          unlinkSync(f)
+        } catch {}
+      }
+      freedBytes += grp.totalBytes
+      this.index?.delete(grp.id)
+      removed++
+    }
+
+    if (removed > 0) this.emit('change')
     return { removed, freedBytes }
   }
 

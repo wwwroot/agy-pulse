@@ -11,6 +11,7 @@ import {
   type ShellId,
   type ShellInfo,
   type TerminalConfig,
+  type UpdateCheckSnapshot,
 } from '../../shared/types.ts'
 import styles from '../terminal.module.css'
 import { formatBytes, formatDuration } from '../utils/format.ts'
@@ -24,6 +25,11 @@ export interface SettingsViewProps {
   workerAvailable: boolean
   workerPath?: string
   dedupEntryCount: number
+  updateInfo?: UpdateCheckSnapshot | null
+  checkingUpdates?: boolean
+  installingUpdate?: boolean
+  onCheckForUpdates?: () => Promise<void>
+  onInstallUpdate?: () => Promise<void>
   onPatchConfig: (patch: Partial<TerminalConfig>) => Promise<TerminalConfig>
   onResetConfig: () => Promise<TerminalConfig>
   onRefreshShells: () => Promise<void>
@@ -46,6 +52,7 @@ const CONFIG_KEYS: ReadonlyArray<keyof TerminalConfig> = [
   'sessionRetentionDays',
   'sessionMaxCount',
   'googleAiPlan',
+  'checkForUpdates',
 ]
 
 function overridesEqual(
@@ -98,6 +105,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   workerAvailable,
   workerPath,
   dedupEntryCount,
+  updateInfo,
+  checkingUpdates,
+  installingUpdate,
+  onCheckForUpdates,
+  onInstallUpdate,
   onPatchConfig,
   onResetConfig,
   onRefreshShells,
@@ -485,6 +497,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 )}
 
+                <label className={styles.settingRow}>
+                  <div className={styles.settingRowText}>
+                    <span className={styles.settingRowTitle}>Check for GitHub updates</span>
+                    <span className={styles.settingRowSub}>
+                      Quietly check GitHub Releases once per day and notify when a newer version ships.
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    className={styles.toggleSwitch}
+                    checked={draft.checkForUpdates ?? true}
+                    onChange={(e) => {
+                      setDraft((prev) => ({ ...prev, checkForUpdates: e.target.checked }))
+                      setStatus(null)
+                    }}
+                  />
+                </label>
+
                 <details className={styles.advancedDetails}>
                   <summary className={styles.advancedSummary}>
                     <span className={styles.advancedTitle}>Advanced limits</span>
@@ -711,14 +742,38 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className={styles.panel}>
               <div className={`${styles.panelHeader} ${styles.panelHeaderDivided}`}>
                 <div className={styles.panelTitle}>Runtime</div>
-                <button
-                  type="button"
-                  className={`${styles.btn} ${styles.btnSm}`}
-                  disabled={refreshingShells}
-                  onClick={() => void handleRefreshShells()}
-                >
-                  {refreshingShells ? 'Scanning...' : 'Refresh shells'}
-                </button>
+                <div className={styles.healthActions}>
+                  {updateInfo?.updateAvailable && updateInfo.hasRuntimeBundle && onInstallUpdate && (
+                    <button
+                      type="button"
+                      className={`${styles.btn} ${styles.btnSm} ${styles.btnPrimary}`}
+                      disabled={installingUpdate}
+                      onClick={() => void onInstallUpdate()}
+                    >
+                      {installingUpdate
+                        ? 'Updating...'
+                        : `Update v${updateInfo.latestVersion}`}
+                    </button>
+                  )}
+                  {onCheckForUpdates && (
+                    <button
+                      type="button"
+                      className={`${styles.btn} ${styles.btnSm}`}
+                      disabled={checkingUpdates || installingUpdate}
+                      onClick={() => void onCheckForUpdates()}
+                    >
+                      {checkingUpdates ? 'Checking...' : 'Check updates'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={`${styles.btn} ${styles.btnSm}`}
+                    disabled={refreshingShells}
+                    onClick={() => void handleRefreshShells()}
+                  >
+                    {refreshingShells ? 'Scanning...' : 'Refresh shells'}
+                  </button>
+                </div>
               </div>
 
               <div className={styles.runtimeStrip}>
@@ -726,9 +781,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span className={styles.summaryMetricLabel}>Daemon</span>
                   <span className={styles.runtimeValueRow}>
                     <span className={`${styles.runtimeMetricValue} ${styles.tabular}`}>
-                      v{daemonVersion || '1.1.1'}
+                      v{daemonVersion || '1.1.2'}
                     </span>
-                    <span className={styles.runtimeInlineSub}>{platform || 'host'}</span>
+                    {updateInfo?.updateAvailable && updateInfo.latestVersion ? (
+                      <a
+                        href={updateInfo.releaseUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={styles.runtimeInlineSub}
+                        title={`Release v${updateInfo.latestVersion} available on GitHub`}
+                      >
+                        v{updateInfo.latestVersion} available ↗
+                      </a>
+                    ) : (
+                      <span className={styles.runtimeInlineSub}>{platform || 'host'}</span>
+                    )}
                   </span>
                 </div>
 

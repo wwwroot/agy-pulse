@@ -14,6 +14,7 @@ export interface HealthBannerProps {
   workerPath?: string
   hostHealth: HostHealthSnapshot | null
   repairingHost: boolean
+  installingUpdate?: boolean
   repairedHint: string | null
   notices: SidecarNotice[]
   dismissedNoticeIds: Set<string>
@@ -21,11 +22,13 @@ export interface HealthBannerProps {
   onRetrySync: () => void
   onRefreshQuotas: () => void
   onRepairHost: () => void
+  onInstallUpdate?: () => void
+  onCopyNoticeCommand: (command: string) => void
   onDismissRepairedHint: () => void
   onDismissNotice: (id: string) => void
 }
 
-function noticeActionLabel(action: SidecarNotice['action']): string {
+function noticeActionLabel(action: SidecarNotice['action'], installingUpdate?: boolean): string {
   switch (action) {
     case 'refresh-quotas':
       return 'Refresh'
@@ -33,6 +36,10 @@ function noticeActionLabel(action: SidecarNotice['action']): string {
       return 'Repair'
     case 'retry-worker':
       return 'Retry'
+    case 'copy-update':
+      return 'Copy cmd'
+    case 'install-update':
+      return installingUpdate ? 'Updating…' : 'Update now'
     default:
       return ''
   }
@@ -46,6 +53,7 @@ export const HealthBanner: React.FC<HealthBannerProps> = ({
   workerPath,
   hostHealth,
   repairingHost,
+  installingUpdate,
   repairedHint,
   notices,
   dismissedNoticeIds,
@@ -53,6 +61,8 @@ export const HealthBanner: React.FC<HealthBannerProps> = ({
   onRetrySync,
   onRefreshQuotas,
   onRepairHost,
+  onInstallUpdate,
+  onCopyNoticeCommand,
   onDismissRepairedHint,
   onDismissNotice,
 }) => {
@@ -83,10 +93,14 @@ export const HealthBanner: React.FC<HealthBannerProps> = ({
 
   if (!hasAny) return null
 
-  const triggerNoticeAction = (action: SidecarNotice['action']) => {
-    if (action === 'refresh-quotas') onRefreshQuotas()
-    else if (action === 'repair-host') onRepairHost()
-    else if (action === 'retry-worker') onRetrySync()
+  const triggerNoticeAction = (notice: SidecarNotice) => {
+    if (notice.action === 'refresh-quotas') onRefreshQuotas()
+    else if (notice.action === 'repair-host') onRepairHost()
+    else if (notice.action === 'retry-worker') onRetrySync()
+    else if (notice.action === 'install-update') onInstallUpdate?.()
+    else if (notice.action === 'copy-update' && notice.copyText) {
+      onCopyNoticeCommand(notice.copyText)
+    }
   }
 
   return (
@@ -199,7 +213,9 @@ export const HealthBanner: React.FC<HealthBannerProps> = ({
               ? styles.healthGlyphWarn
               : styles.healthGlyphInfo
         const glyph = notice.level === 'error' ? '!' : notice.level === 'warn' ? '▲' : 'i'
-        const actionLabel = noticeActionLabel(notice.action)
+        const actionLabel = noticeActionLabel(notice.action, installingUpdate)
+        const isPrimaryAction = notice.action === 'install-update'
+        const isActionDisabled = notice.action === 'install-update' && Boolean(installingUpdate)
 
         return (
           <div key={notice.id} className={`${styles.healthBanner} ${toneClass}`} role="status">
@@ -211,11 +227,22 @@ export const HealthBanner: React.FC<HealthBannerProps> = ({
               {notice.detail && <span className={styles.healthSub}>{notice.detail}</span>}
             </div>
             <div className={styles.healthActions}>
+              {notice.href && (
+                <a
+                  href={notice.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`${styles.btn} ${styles.btnSm}`}
+                >
+                  Release ↗
+                </a>
+              )}
               {notice.action && actionLabel && (
                 <button
                   type="button"
-                  className={`${styles.btn} ${styles.btnSm}`}
-                  onClick={() => triggerNoticeAction(notice.action)}
+                  className={`${styles.btn} ${styles.btnSm} ${isPrimaryAction ? styles.btnPrimary : ''}`}
+                  disabled={isActionDisabled}
+                  onClick={() => triggerNoticeAction(notice)}
                 >
                   {actionLabel}
                 </button>

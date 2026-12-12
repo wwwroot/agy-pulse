@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.1.2
+
+### Updates & distribution
+- Added a daily background GitHub Releases update checker (`Check for GitHub updates` toggle + manual **Check updates** button in **Settings -> Runtime**) with a non-intrusive update banner in the Sidecar panel.
+- Added a one-click SHA-256-verified self-updater (`POST /api/update/install`) powered by prebuilt runtime bundles (`agy-pulse-runtime-v*.tar.gz`) published via GitHub Actions with `SHA256SUMS.txt` and build provenance attestations, preserving user `mcp_config.json` and `hooks.json` customizations.
+- Added `npm run update-plugin` (`node scripts/install.mjs update`) and `npm run package-release` scripts.
+
+### Antigravity v2.40.0 compatibility & resilience
+- Hardened Windows two-slash (`file://C:/...`) and encoded-colon (`file:///c%3A/...`) drive URI normalization across workspace resolution, session hooks, and sidecar UI while preserving UNC shares (`file://server/share`).
+- Added `ENOSPC` / `EDQUOT` emergency spill reclaim and partial-file cleanup in `SpillStore` so low-disk cleanup commands remain unblocked and leave zero orphan files.
+- Synced `SKILL.md` for all four panel views (`Usage`, `Turns`, `Activity`, `Settings`) and v2.40.0 inline sidebar navigation, and added an AI-assisted one-prompt install option to `README.md`.
+- Replaced `assets/logo.svg` with the new bioluminescent **Pulse Jellyfish** mark.
+
 ## v1.1.1
 
 ### Sidecar panel

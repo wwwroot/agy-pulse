@@ -68,6 +68,7 @@ export interface TerminalConfig {
   sessionMaxCount: number
   googleAiPlan: GoogleAiPlanId
   costPricingOverrides: CostPricingOverrides
+  checkForUpdates: boolean
 }
 
 export const DEFAULT_TERMINAL_CONFIG: TerminalConfig = {
@@ -90,6 +91,7 @@ export const DEFAULT_TERMINAL_CONFIG: TerminalConfig = {
   sessionMaxCount: 30,
   googleAiPlan: 'pro',
   costPricingOverrides: {},
+  checkForUpdates: true,
 }
 
 export interface ExecRequest {
@@ -613,12 +615,37 @@ export interface HostHealthSnapshot {
   warnings: string[]
 }
 
+export interface UpdateCheckSnapshot {
+  currentVersion: string
+  latestVersion: string | null
+  updateAvailable: boolean
+  hasRuntimeBundle?: boolean
+  releaseUrl: string
+  publishedAt?: string
+  checkedAt: number
+  error?: string
+}
+
+export interface UpdateInstallResult {
+  ok: boolean
+  fromVersion: string
+  toVersion?: string
+  targetDir?: string
+  verifiedSha256?: boolean
+  reloadRequired?: boolean
+  fallbackRequired?: boolean
+  releaseUrl?: string
+  error?: string
+}
+
 export interface SidecarNotice {
   id: string
   level: 'info' | 'warn' | 'error'
   title: string
   detail: string
-  action?: 'refresh-quotas' | 'repair-host' | 'retry-worker'
+  action?: 'refresh-quotas' | 'repair-host' | 'retry-worker' | 'copy-update' | 'install-update'
+  copyText?: string
+  href?: string
 }
 
 export interface SpillEntrySummary {
@@ -700,6 +727,7 @@ export interface SidecarStateSnapshot {
   projectCacheSavingsUsd?: number
   quotas?: QuotaSnapshot | null
   hostHealth?: HostHealthSnapshot | null
+  updateInfo?: UpdateCheckSnapshot | null
   notices?: SidecarNotice[]
 }
 

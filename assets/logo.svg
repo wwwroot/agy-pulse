@@ -1,17 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
   <title id="title">agy-pulse</title>
-  <rect x="8" y="8" width="240" height="240" rx="54" fill="#111114"/>
-  <rect x="10" y="10" width="236" height="236" rx="52" fill="none" stroke="#27272E" stroke-width="2"/>
-  <circle cx="128" cy="128" r="88" fill="#17171C"/>
-  <g>
-    <path fill="#3F3F46" d="M50 154L128 199V215L50 170V154Z"/>
-    <path fill="#27272A" d="M128 199L206 154V170L128 215V199Z"/>
-    <path fill="#52525B" d="M50 154L128 109L206 154L128 199L50 154Z"/>
-    <path fill="#EA580C" d="M60 119L138 164V180L60 135V119Z"/>
-    <path fill="#C2410C" d="M138 164L216 119V135L138 180V164Z"/>
-    <path fill="#FB923C" d="M60 119L138 74L216 119L138 164L60 119Z"/>
-    <path fill="#D4D4D8" d="M50 84L128 128V145L50 100V84Z"/>
-    <path fill="#A1A1AA" d="M128 128L206 84V100L128 145V128Z"/>
-    <path fill="#FAFAFA" d="M50 84L128 39L206 84L128 129L50 84Z"/>
+  <defs>
+    <linearGradient id="pulse-bell" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#67E8F9"/>
+      <stop offset="50%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#6366F1"/>
+    </linearGradient>
+    <linearGradient id="pulse-tentacle" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#818CF8"/>
+    </linearGradient>
+    <filter id="pulse-glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="9" flood-color="#38BDF8" flood-opacity="0.28"/>
+    </filter>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="#0B0F1A"/>
+  <g filter="url(#pulse-glow)">
+    <path fill="url(#pulse-bell)" d="M58 130C58 82 88 50 128 50C168 50 198 82 198 130C198 138 190 142 180 138C166 132 148 130 128 130C108 130 90 132 76 138C66 142 58 138 58 130Z"/>
+    <path fill="#FFFFFF" fill-opacity="0.32" d="M84 112C86 84 104 66 128 64C112 76 104 94 102 116C94 116 88 114 84 112Z"/>
+    <path fill="none" stroke="url(#pulse-tentacle)" stroke-width="11" stroke-linecap="round" d="M94 146C86 166 102 180 92 202"/>
+    <path fill="none" stroke="#67E8F9" stroke-width="12" stroke-linecap="round" d="M128 144C136 166 120 184 128 208"/>
+    <path fill="none" stroke="url(#pulse-tentacle)" stroke-width="11" stroke-linecap="round" d="M162 146C170 166 154 180 164 202"/>
   </g>
 </svg>

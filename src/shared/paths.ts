@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { FailureInfo } from './types.ts'
 
 export type PathResolutionResult =
@@ -20,6 +21,85 @@ export function resolveDataDir(): string {
     process.env.ANTIGRAVITY_APP_DATA_DIR?.trim() ||
     path.join(homedir(), '.gemini', 'antigravity')
   return path.join(path.resolve(appDataDir), 'plugin_data', 'agy-pulse')
+}
+
+function safeDecodeUriComponent(raw: string): string {
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return raw.replace(/%[0-9a-fA-F]{2}/g, (m) => {
+      try {
+        return decodeURIComponent(m)
+      } catch {
+        return m
+      }
+    })
+  }
+}
+
+/**
+ * Rewrites Windows two-slash and encoded-colon drive URIs to canonical RFC 8089
+ * form while leaving UNC shares (`file://server/share`) untouched.
+ */
+export function normalizeFileUri(input: string): string {
+  const trimmed = input.trim()
+  if (!/^file:\/\//i.test(trimmed)) return trimmed
+
+  const twoSlashDrive = /^file:\/\/([A-Za-z])(?::|%3[Aa])([/\\].*)?$/i.exec(trimmed)
+  if (twoSlashDrive) {
+    const drive = twoSlashDrive[1].toUpperCase()
+    const rest = (twoSlashDrive[2] ?? '/').replace(/\\/g, '/')
+    return `file:///${drive}:${rest.startsWith('/') ? rest : `/${rest}`}`
+  }
+
+  const threeSlashEncoded = /^file:\/\/\/([A-Za-z])%3[Aa]([/\\].*)?$/i.exec(trimmed)
+  if (threeSlashEncoded) {
+    const drive = threeSlashEncoded[1].toUpperCase()
+    const rest = (threeSlashEncoded[2] ?? '/').replace(/\\/g, '/')
+    return `file:///${drive}:${rest.startsWith('/') ? rest : `/${rest}`}`
+  }
+
+  const localhostEncoded = /^file:\/\/localhost\/([A-Za-z])%3[Aa]([/\\].*)?$/i.exec(trimmed)
+  if (localhostEncoded) {
+    const drive = localhostEncoded[1].toUpperCase()
+    const rest = (localhostEncoded[2] ?? '/').replace(/\\/g, '/')
+    return `file://localhost/${drive}:${rest.startsWith('/') ? rest : `/${rest}`}`
+  }
+
+  return trimmed
+}
+
+export function fileUriToFsPath(
+  input: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const trimmed = input.trim()
+  if (!trimmed) return ''
+  if (!/^file:\/\//i.test(trimmed)) return trimmed
+
+  const pathMod = getPathModule(platform)
+  const normalizedUri = normalizeFileUri(trimmed)
+
+  try {
+    if (platform === process.platform) {
+      return pathMod.normalize(fileURLToPath(normalizedUri))
+    }
+    const parsed = new URL(normalizedUri)
+    const decodedPath = safeDecodeUriComponent(parsed.pathname)
+    if (platform === 'win32') {
+      if (parsed.hostname && parsed.hostname.toLowerCase() !== 'localhost') {
+        const uncTail = decodedPath.replace(/\//g, '\\')
+        return pathMod.normalize(`\\\\${parsed.hostname}${uncTail}`)
+      }
+      const winPath = /^\/[A-Za-z]:/.test(decodedPath) ? decodedPath.slice(1) : decodedPath
+      return pathMod.normalize(winPath.replace(/\//g, '\\'))
+    }
+    return pathMod.normalize(decodedPath)
+  } catch {
+    const stripped = normalizedUri.replace(/^file:\/\/\/?(?=[A-Za-z]:)/i, '').replace(/^file:\/\//i, '')
+    const decoded = safeDecodeUriComponent(stripped)
+    return pathMod.normalize(platform === 'win32' ? decoded.replace(/\//g, '\\') : decoded)
+  }
 }
 
 function getPathModule(platform: NodeJS.Platform): typeof path.win32 | typeof path.posix {

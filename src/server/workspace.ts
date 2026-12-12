@@ -2,9 +2,8 @@ import { execFile } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, normalize, parse, relative, resolve, sep } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { resolveDataDir } from '../shared/paths.ts'
+import { fileUriToFsPath, resolveDataDir } from '../shared/paths.ts'
 import type { ActiveSessionBinding } from '../shared/types.ts'
 
 const execFileAsync = promisify(execFile)
@@ -30,12 +29,8 @@ function isDirectory(p: string): boolean {
 export function uriToFsPath(input: string): string {
   const trimmed = input.trim()
   if (!trimmed) return ''
-  if (trimmed.startsWith('file://')) {
-    try {
-      return normalize(fileURLToPath(trimmed))
-    } catch {
-      return normalize(trimmed.slice(7))
-    }
+  if (/^file:\/\//i.test(trimmed)) {
+    return fileUriToFsPath(trimmed)
   }
   if (trimmed === '~' || trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
     const rest = trimmed.length > 1 ? trimmed.slice(2) : ''

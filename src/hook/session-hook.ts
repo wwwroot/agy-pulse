@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, 
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { resolveDataDir } from '../shared/paths.ts'
+import { fileUriToFsPath, resolveDataDir } from '../shared/paths.ts'
 import type { ActiveSessionBinding } from '../shared/types.ts'
 import { buildWorkspaceSnapshot } from './snapshot.ts'
 
@@ -200,12 +200,8 @@ function isSafeRegistryWorkspaceRoot(rawPath: string): boolean {
 function normalizeInputPath(rawPath: string, baseDir?: string): string {
   let trimmed = rawPath.trim()
   if (!trimmed) return ''
-  if (trimmed.startsWith('file://')) {
-    try {
-      trimmed = fileURLToPath(trimmed)
-    } catch {
-      trimmed = trimmed.slice(7)
-    }
+  if (/^file:\/\//i.test(trimmed)) {
+    trimmed = fileUriToFsPath(trimmed)
   }
   if (process.platform === 'win32') {
     const msys = /^\/([a-zA-Z])(?:\/(.*))?$/.exec(trimmed)

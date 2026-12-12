@@ -9,15 +9,16 @@ description: Reduce LLM token usage and task latency with native Rust batch file
 
 ## Opening Pulse
 
-When the user wants to inspect Context Window usage, Antigravity quotas, token savings, host MCP health, switch sessions, review activity, supervise background jobs, browse spilled handles, or change settings, surface the clickable sidecar link:
+When the user wants to inspect Context Window usage, Antigravity quotas, token savings, turn analytics, host MCP health, switch sessions, review activity, supervise background jobs, browse spilled handles, or change settings, surface the clickable sidecar link (also accessible inline under **Plugins** in the Antigravity sidebar):
 
 `[Pulse](sidecar://agy-pulse/pulse/)`
 
-The panel has three views synced with the MCP server:
+The panel has four views synced with the MCP server:
 
-- **Usage**: Live session Context Window telemetry (fill orb and turn timeline), Antigravity quota pools (dual-path `agy -p /usage` CLI + local `language_server` fallback with projected-unused waste forecast), host MCP health banner with one-click repair, session scope toggle (`This chat | All`), KPIs (tokens saved, bytes trimmed, round-trips saved, dedup hits, avg latency), 10-category breakdown, active spillover cache viewer, and quick session actions.
-- **Activity**: Stream of `pulse_*` calls and background/promoted jobs with tool-kind filters, per-call savings chips, expandable outputs, inline spillover paging, stdin input, and job termination.
-- **Settings**: Runtime configuration for deduplication, session retention (`sessionRetentionDays`, `sessionMaxCount`), shell routing, timeouts, inline byte cap (7,800 B default), auto-promotion, JSON Digest, Credential Fence, Download Guard, and worker/shell diagnostics.
+- **Usage**: Live session Context Window telemetry (fill orb with pressure fractures, multi-compaction cycles, and `Instructions` / `Chat` / `Free` breakdown), recent Turn usage rows, Antigravity quota pools (dual-path `agy -p /usage` CLI + local `language_server` fallback), host MCP health and GitHub update notification banner, session scope toggle (`This chat | This project`), KPIs (tokens saved, bytes trimmed, round-trips saved, dedup hits, avg latency), and 10-category breakdown.
+- **Turns**: Full per-reply analytics chart (`Total`, `Output`, `Cost`), error/cache filter pills, and paginated expandable chat replies grouped with their internal agent steps, worked duration, and tokens saved.
+- **Activity**: Stream of `pulse_*` calls and background/promoted jobs with tool-kind filters, per-call savings chips, mini-terminal output and diff previews, inline spillover paging, stdin input, and job termination.
+- **Settings**: Runtime configuration for deduplication, session retention (`sessionRetentionDays`, `sessionMaxCount`), shell routing, timeouts, inline byte cap (7,800 B default), auto-promotion, JSON Digest, Credential Fence, Download Guard, GitHub release update checking, per-model cost rate overrides, and worker/shell diagnostics.
 
 ## MCP Tools
 

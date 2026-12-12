@@ -11,6 +11,8 @@ import type {
   SpillEntrySummary,
   TerminalConfig,
   TokenSavingsSummary,
+  UpdateCheckSnapshot,
+  UpdateInstallResult,
 } from '../../shared/types.ts'
 
 export interface SidecarBridge {
@@ -101,16 +103,40 @@ export function getConversationId(explicit?: string | null): string {
 
 export function uriToPathClient(input: string): string {
   const trimmed = input.trim()
-  if (!trimmed.startsWith('file://')) return trimmed
+  if (!/^file:\/\//i.test(trimmed)) return trimmed
+
+  let normalized = trimmed
+  const twoSlashDrive = /^file:\/\/([A-Za-z])(?::|%3[Aa])([/\\].*)?$/i.exec(trimmed)
+  if (twoSlashDrive) {
+    const drive = twoSlashDrive[1].toUpperCase()
+    const rest = (twoSlashDrive[2] ?? '/').replace(/\\/g, '/')
+    normalized = `file:///${drive}:${rest.startsWith('/') ? rest : `/${rest}`}`
+  } else {
+    const encodedDrive = /^file:\/\/\/([A-Za-z])%3[Aa]([/\\].*)?$/i.exec(trimmed)
+    if (encodedDrive) {
+      const drive = encodedDrive[1].toUpperCase()
+      const rest = (encodedDrive[2] ?? '/').replace(/\\/g, '/')
+      normalized = `file:///${drive}:${rest.startsWith('/') ? rest : `/${rest}`}`
+    }
+  }
+
   try {
-    const parsed = new URL(trimmed)
+    const parsed = new URL(normalized)
     let p = decodeURIComponent(parsed.pathname)
+    if (parsed.hostname && parsed.hostname.toLowerCase() !== 'localhost') {
+      return `//${parsed.hostname}${p}`
+    }
     if (/^\/[A-Za-z]:/.test(p)) {
       p = p.slice(1)
     }
     return p
   } catch {
-    return trimmed.replace(/^file:\/\/\/?/, '')
+    const stripped = normalized.replace(/^file:\/\/\/?(?=[A-Za-z]:)/i, '').replace(/^file:\/\//i, '')
+    try {
+      return decodeURIComponent(stripped)
+    } catch {
+      return stripped
+    }
   }
 }
 
@@ -685,4 +711,32 @@ export async function acknowledgeActivities(
   })
   const data = await parseJson<{ unreadAnomalies?: number }>(res)
   return { unreadAnomalies: typeof data.unreadAnomalies === 'number' ? data.unreadAnomalies : 0 }
+}
+
+export async function checkForUpdates(): Promise<UpdateCheckSnapshot | null> {
+  const res = await sidecarFetch(
+    buildUrl('/api/update/check'),
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    },
+    10_000,
+  )
+  const data = await parseJson<{ updateInfo?: UpdateCheckSnapshot | null }>(res)
+  return data.updateInfo ?? null
+}
+
+export async function installPluginUpdate(): Promise<UpdateInstallResult> {
+  const res = await sidecarFetch(
+    buildUrl('/api/update/install'),
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    },
+    60_000,
+  )
+  const data = await parseJson<UpdateInstallResult & { result?: UpdateInstallResult }>(res)
+  return data.result ?? data
 }
