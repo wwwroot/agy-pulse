@@ -25,10 +25,10 @@ The panel has four views synced with the MCP server:
 | Tool | Mechanism |
 | :--- | :--- |
 | `pulse_read_files` | Parallel Rust batch read of 1-32 files with `view: "outline"` (20 languages/formats incl. MD/JSON/YAML/CSS/Vue/Svelte), `symbol: "<name>"`, line ranges, `stat_only`, `view: "hex"` (0-based byte offset), per-conversation interval deduplication, and shared `baseDir` factoring. |
-| `pulse_search` | Native Rust `.gitignore`-aware `glob`, `fuzzy` file lookup, 5-mode progressive `grep` (`summary`, `count`, `files_with_matches`, `definitions`, `content`), and lockfile-free `git_status` / `git_diff` with bounded hunks. |
-| `pulse_mutate` | Atomic CAS `edit` (with closest-region recovery hints) / `write` (checked against SHA-256 `expected_revision` or `"absent"`), unified `diff` (`content` or `edits`), multi-file `replace`, and multi-op `batch` (`copy`/`move`/`remove`) with `dry_run`, automatic diff spillover, and read-dedup invalidation. |
+| `pulse_search` | Native Rust `.gitignore`-aware `glob` (with `max_depth`), `fuzzy` file lookup, 5-mode progressive `grep` (`summary`, `count`, `files_with_matches`, `definitions`, `content`, with `line_numbers` and `hitByteOffset` clipping), and lockfile-free `git_status` / `git_diff` with bounded hunks. |
+| `pulse_mutate` | Atomic CAS `edit` (with closest-region recovery hints) / `write` (checked against SHA-256 `expected_revision` or `"absent"`), per-file write lock, unified `diff` (`content` or `edits`), multi-file `replace`, and multi-op `batch` (`copy`/`move`/`remove`, `resume_if_satisfied`) with `dry_run`, automatic diff spillover, and read-dedup invalidation. |
 | `pulse_read_doc` | Native Rust parser for CSV/TSV tables, DOCX paragraphs, and PDF text layers with unit pagination. |
-| `pulse_exec` | Structured shell execution (`command` XOR `script_path`) with multi-shell routing, non-interactive env hygiene, ANSI/spinner normalization, green-phase log folding, failure head-tail error-cluster packing, JSON Digest, spillover caching, background mode, and auto-promotion on timeout. |
+| `pulse_exec` | Structured shell and inline runtime execution (`command` XOR `code` XOR `commands` XOR `script_path`) with multi-shell routing, direct `python`/`node` inline execution, persistent per-conversation `python-repl`/`node-repl` workers (`reset_repl`), non-interactive env hygiene, ANSI/spinner normalization, green-phase log folding, failure head-tail error-cluster packing, JSON Digest, spillover caching, background mode, and auto-promotion on timeout. |
 | `pulse_job` | Supervise background and timeout-promoted jobs (`list`, blocking `output` with `wait: true` and auto-advancing byte cursor, `input`, and process-tree `kill`). |
 | `pulse_result` | Page, search, or release `ref://spill/...` handles (`action: "page"` / `"release"`), or inspect per-conversation savings, Context Window usage, Antigravity quotas, host MCP health, daemon version-skew warnings, worker health, and host shells (`action: "stats"`). |
 
@@ -63,10 +63,11 @@ The panel has four views synced with the MCP server:
 - `pulse_read_doc({ path: "docs/spec.docx", format: "docx", offset: 1, limit: 40 })`
 - `pulse_read_doc({ path: "docs/report.pdf", format: "pdf", offset: 1, limit: 5 })`
 
-### 5. Shell Execution & Blocking Jobs (`pulse_exec` + `pulse_job`)
+### 5. Shell, Inline Runtimes & Blocking Jobs (`pulse_exec` + `pulse_job`)
 
-- Provide a short `description` and exactly one of `command` or `script_path`.
-- Write complex or non-ASCII scripts to a workspace file and pass `script_path`.
+- Provide a short `description` and exactly one of `command`, `code`, `commands`, or `script_path`.
+- For inline Python/Node scripts without shell quoting overhead, pass `code` with `shell: "python"` or `"node"`.
+- For iterative binary/RE/data analysis where loaded files, imports, and variables should stay warm in memory across turns, use `shell: "python-repl"` or `"node-repl"` (pass `reset_repl: true` to clear state).
 - Block on background or promoted jobs without sleep-polling:
   `pulse_job({ action: "output", job_id: "<id>", wait: true, wait_timeout_ms: 15000 })`
   Omitting `stdout_offset`/`stderr_offset` resumes from the job's last read cursor automatically.
