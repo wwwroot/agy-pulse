@@ -152,6 +152,9 @@ const COMMON_ALIAS_HINTS: Record<string, string> = {
   baseRef: 'base_ref',
   includeLockfiles: 'include_lockfiles',
   maxHunkLines: 'max_hunk_lines',
+  maxDepth: 'max_depth',
+  lineNumbers: 'line_numbers',
+  resumeIfSatisfied: 'resume_if_satisfied',
 }
 
 export const TOOL_DEFINITIONS: Tool[] = [
@@ -246,6 +249,14 @@ export const TOOL_DEFINITIONS: Tool[] = [
         offset: { type: 'number', description: 'Result pagination offset.' },
         limit: { type: 'number', description: 'Max entries to return.' },
         include_hidden: { type: 'boolean', description: 'Include dotfiles and hidden directories.' },
+        max_depth: {
+          type: 'number',
+          description: 'Max directory traversal depth for glob (e.g. 1 for single-level browse).',
+        },
+        line_numbers: {
+          type: 'boolean',
+          description: 'Include line numbers in grep content/definitions output (default: true).',
+        },
         staged: { type: 'boolean', description: 'Diff staged changes only (git_diff).' },
         base_ref: { type: 'string', description: 'Base git ref to diff against (git_diff).' },
         include_lockfiles: {
@@ -313,6 +324,10 @@ export const TOOL_DEFINITIONS: Tool[] = [
           },
         },
         dry_run: { type: 'boolean', description: 'Preview changes without writing to disk.' },
+        resume_if_satisfied: {
+          type: 'boolean',
+          description: 'Skip batch operations whose target state is already satisfied.',
+        },
       },
     },
   },
@@ -451,6 +466,8 @@ const SEARCH_ALLOWED_KEYS = [
   'offset',
   'limit',
   'include_hidden',
+  'max_depth',
+  'line_numbers',
   'staged',
   'base_ref',
   'include_lockfiles',
@@ -470,6 +487,7 @@ const MUTATE_ALLOWED_KEYS = [
   'max_replacements',
   'operations',
   'dry_run',
+  'resume_if_satisfied',
 ] as const
 const MUTATE_EDIT_ALLOWED_KEYS = ['old_text', 'new_text'] as const
 const MUTATE_BATCH_OP_ALLOWED_KEYS = ['op', 'path', 'to'] as const
@@ -978,6 +996,12 @@ async function handleOpsSearch(
   const hiddenRes = optionalBoolean(args, 'include_hidden', toolName)
   if (!hiddenRes.ok) return formatFailure(toolName, hiddenRes.failure)
 
+  const maxDepthRes = optionalNumber(args, 'max_depth', toolName, { min: 1, max: 64, integer: true })
+  if (!maxDepthRes.ok) return formatFailure(toolName, maxDepthRes.failure)
+
+  const lineNumbersRes = optionalBoolean(args, 'line_numbers', toolName)
+  if (!lineNumbersRes.ok) return formatFailure(toolName, lineNumbersRes.failure)
+
   const stagedRes = optionalBoolean(args, 'staged', toolName)
   if (!stagedRes.ok) return formatFailure(toolName, stagedRes.failure)
 
@@ -1017,6 +1041,8 @@ async function handleOpsSearch(
     ...(offsetRes.value !== undefined ? { offset: offsetRes.value } : {}),
     ...(limitRes.value !== undefined ? { limit: limitRes.value } : {}),
     ...(hiddenRes.value !== undefined ? { includeHidden: hiddenRes.value } : {}),
+    ...(maxDepthRes.value !== undefined ? { maxDepth: maxDepthRes.value } : {}),
+    ...(lineNumbersRes.value !== undefined ? { lineNumbers: lineNumbersRes.value } : {}),
     ...(stagedRes.value !== undefined ? { staged: stagedRes.value } : {}),
     ...(baseRefRes.value !== undefined ? { baseRef: baseRefRes.value.trim() } : {}),
     ...(includeLockfilesRes.value !== undefined
@@ -1201,6 +1227,9 @@ async function handleOpsMutate(
   const dryRunRes = optionalBoolean(args, 'dry_run', toolName)
   if (!dryRunRes.ok) return formatFailure(toolName, dryRunRes.failure)
 
+  const resumeRes = optionalBoolean(args, 'resume_if_satisfied', toolName)
+  if (!resumeRes.ok) return formatFailure(toolName, resumeRes.failure)
+
   if (action === 'write') {
     if (!pathRes.value?.trim() || contentRes.value === undefined) {
       return formatFailure(
@@ -1271,6 +1300,7 @@ async function handleOpsMutate(
     ...(maxReplRes.value !== undefined ? { maxReplacements: maxReplRes.value } : {}),
     ...(operations !== undefined ? { operations } : {}),
     ...(dryRunRes.value !== undefined ? { dryRun: dryRunRes.value } : {}),
+    ...(resumeRes.value !== undefined ? { resumeIfSatisfied: resumeRes.value } : {}),
   }
 
   const outcome = await client.mutate(req)
@@ -1631,7 +1661,7 @@ export interface McpClientInfo {
   version?: string
 }
 
-const MCP_VERSION_FOR_STATS = '1.1.2'
+const MCP_VERSION_FOR_STATS = '1.1.3'
 const STATS_QUOTA_FAST_TIMEOUT_MS = 2_500
 
 /**

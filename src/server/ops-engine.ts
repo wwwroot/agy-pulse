@@ -246,13 +246,15 @@ function formatSearchEntriesText(action: 'glob' | 'grep', entries: SearchEntry[]
       if (typeof e.count === 'number') {
         return `${e.path}: ${e.count}`
       }
-      if (typeof e.line === 'number') {
+      if (typeof e.line === 'number' || typeof e.text === 'string') {
         const decl = e.declKind ? `[${e.declKind}] ` : ''
+        const loc = typeof e.line === 'number' ? `${e.path}:${e.line}` : e.path
+        const byteTag = e.hitByteOffset !== undefined ? ` [hitByteOffset=${e.hitByteOffset}]` : ''
         const lines: string[] = []
         if (e.before && e.before.length > 0) {
           for (const b of e.before) lines.push(`  - ${b}`)
         }
-        lines.push(`${decl}${e.path}:${e.line}|${e.text ?? ''}`)
+        lines.push(`${decl}${loc}|${e.text ?? ''}${byteTag}`)
         if (e.after && e.after.length > 0) {
           for (const a of e.after) lines.push(`  + ${a}`)
         }
@@ -1214,6 +1216,7 @@ export class OpsEngine {
               ...(req.offset !== undefined ? { offset: req.offset } : {}),
               ...(req.limit !== undefined ? { limit: req.limit } : {}),
               includeHidden: Boolean(req.includeHidden),
+              ...(req.maxDepth !== undefined ? { maxDepth: req.maxDepth } : {}),
             }
       const workerRes = await this.rustWorker.invoke<WorkerGlobResult>(
         workerOp,
@@ -1372,6 +1375,7 @@ export class OpsEngine {
         ...(req.offset !== undefined ? { offset: req.offset } : {}),
         ...(req.limit !== undefined ? { limit: req.limit } : {}),
         includeHidden: Boolean(req.includeHidden),
+        ...(req.lineNumbers !== undefined ? { lineNumbers: req.lineNumbers } : {}),
       },
       {
         roots,
@@ -1821,6 +1825,7 @@ export class OpsEngine {
         workerArgs = {
           operations: normalizedOps,
           dryRun,
+          ...(req.resumeIfSatisfied ? { resumeIfSatisfied: true } : {}),
         }
         description = `${dryRun ? 'Plan batch' : 'Batch'} (${req.operations.length} ops)`
         break
@@ -1935,9 +1940,11 @@ export class OpsEngine {
         status:
           item.status === 'planned'
             ? 'planned'
-            : item.status === 'failed'
-              ? 'failed'
-              : 'ok',
+            : item.status === 'already_satisfied'
+              ? 'already_satisfied'
+              : item.status === 'failed'
+                ? 'failed'
+                : 'ok',
         error: item.error,
       }))
       outcome.batchResults = mapped

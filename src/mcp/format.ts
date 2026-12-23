@@ -575,8 +575,9 @@ export function formatSearch(outcome: SearchOutcome): McpToolResult {
       for (const e of entries) {
         const rel = relativizePath(e.path, outcome.root)
         const kind = e.declKind ?? e.kind ?? 'def'
-        const lineNo = e.line ?? 0
-        bodyLines.push(`[${kind}] ${rel}:${lineNo}|${e.text ?? ''}`)
+        const loc = e.line !== undefined ? `${rel}:${e.line}` : rel
+        const byteTag = e.hitByteOffset !== undefined ? ` [hitByteOffset=${e.hitByteOffset}]` : ''
+        bodyLines.push(`[${kind}] ${loc}|${e.text ?? ''}${byteTag}`)
       }
     } else if (mode === 'summary') {
       sections.push(
@@ -607,17 +608,20 @@ export function formatSearch(outcome: SearchOutcome): McpToolResult {
       )
       for (const e of entries) {
         const rel = relativizePath(e.path, outcome.root)
+        const hasLine = e.line !== undefined
         const lineNo = e.line ?? 0
         if (e.before && e.before.length > 0) {
           const startBefore = Math.max(1, lineNo - e.before.length)
           e.before.forEach((b, idx) => {
-            bodyLines.push(`${rel}:${startBefore + idx}-${b}`)
+            bodyLines.push(hasLine ? `${rel}:${startBefore + idx}-${b}` : `${rel}-${b}`)
           })
         }
-        bodyLines.push(`${rel}:${lineNo}|${e.text ?? ''}`)
+        const loc = hasLine ? `${rel}:${lineNo}` : rel
+        const byteTag = e.hitByteOffset !== undefined ? ` [hitByteOffset=${e.hitByteOffset}]` : ''
+        bodyLines.push(`${loc}|${e.text ?? ''}${byteTag}`)
         if (e.after && e.after.length > 0) {
           e.after.forEach((a, idx) => {
-            bodyLines.push(`${rel}:${lineNo + 1 + idx}-${a}`)
+            bodyLines.push(hasLine ? `${rel}:${lineNo + 1 + idx}-${a}` : `${rel}-${a}`)
           })
         }
       }
@@ -1174,7 +1178,7 @@ export function formatStats(params: {
   const sessionScope = params.sessionScope ?? 'conversation'
   const sessions = params.sessions ?? []
   const daemonVersion = params.daemonVersion ?? sync.version
-  const mcpVersion = params.mcpVersion ?? sync.mcpVersion ?? '1.1.2'
+  const mcpVersion = params.mcpVersion ?? sync.mcpVersion ?? '1.1.3'
   const versionSkewWarning =
     sync.connected && daemonVersion && mcpVersion && daemonVersion !== mcpVersion
       ? `Version skew detected: daemon v${daemonVersion} vs MCP server v${mcpVersion}. Restart Antigravity or reload the plugin.`

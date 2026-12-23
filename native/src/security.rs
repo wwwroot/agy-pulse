@@ -329,6 +329,9 @@ pub fn is_credential_path(path: &Path) -> bool {
 }
 
 pub fn should_skip_walk_entry(name: &str, is_dir: bool, include_hidden: bool) -> bool {
+    if name.ends_with(".agy-pulse-lock") {
+        return true;
+    }
     if include_hidden {
         return false;
     }

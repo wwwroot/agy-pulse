@@ -149,6 +149,8 @@ pub struct BatchArgs {
     pub operations: Vec<BatchOpSpec>,
     #[serde(default)]
     pub dry_run: bool,
+    #[serde(default)]
+    pub resume_if_satisfied: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -249,6 +251,7 @@ fn atomic_write_file(target: &Path, bytes: &[u8]) -> WorkerResult<()> {
     }
 
     crate::file_cache::invalidate(target);
+    crate::tree_index::invalidate_path(target);
     Ok(())
 }
 
@@ -363,6 +366,11 @@ pub fn handle_write(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
         .filter(|s| !s.is_empty());
 
     let resolved = ctx.authorize_path(&parsed.path)?;
+    let _write_guard = if !parsed.dry_run {
+        Some(crate::write_guard::PulseWriteGuard::acquire(&resolved)?)
+    } else {
+        None
+    };
     let display = path_to_display(&resolved);
     let (before, before_revision, _existed) = read_existing_utf8_or_absent(&resolved)?;
 
@@ -673,6 +681,11 @@ pub fn handle_edit(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
         .filter(|s| !s.is_empty());
 
     let resolved = ctx.authorize_path(&parsed.path)?;
+    let _write_guard = if !parsed.dry_run {
+        Some(crate::write_guard::PulseWriteGuard::acquire(&resolved)?)
+    } else {
+        None
+    };
     let display = path_to_display(&resolved);
     let (before, before_revision, existed) = read_existing_utf8_or_absent(&resolved)?;
 
@@ -874,6 +887,12 @@ pub fn handle_replace(ctx: &SecurityContext, args: Value) -> WorkerResult<Value>
 
     for (path, display, new_content, _) in &planned_writes {
         if !parsed.dry_run {
+            let _write_guard = crate::write_guard::PulseWriteGuard::acquire(path).map_err(|mut err| {
+                if written > 0 {
+                    err.effect_state = EffectState::Partial;
+                }
+                err
+            })?;
             atomic_write_file(path, new_content.as_bytes()).map_err(|mut err| {
                 if written > 0 {
                     err.effect_state = EffectState::Partial;
@@ -904,6 +923,7 @@ struct ValidatedBatchOp {
     src: PathBuf,
     dst: Option<PathBuf>,
     src_is_dir: bool,
+    already_satisfied: bool,
 }
 
 const MAX_COPY_DEPTH: usize = 64;
@@ -1112,15 +1132,6 @@ pub fn handle_batch(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
         let src = ctx.authorize_path(&spec.path)?;
         let src_display = path_to_display(&src);
 
-        let meta = fs::metadata(&src).map_err(|e| {
-            FailureInfo::io_error(
-                &format!("Batch op #{idx} source not accessible: {src_display}"),
-                &e,
-                EffectState::None,
-            )
-        })?;
-        let src_is_dir = meta.is_dir();
-
         if matches!(spec.op, BatchOpKind::Move | BatchOpKind::Remove)
             && ctx.is_workspace_root(&src)
         {
@@ -1133,7 +1144,11 @@ pub fn handle_batch(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
             ));
         }
 
-        let dst = match spec.op {
+        let meta_res = fs::metadata(&src);
+        let src_exists = meta_res.is_ok();
+        let src_is_dir = meta_res.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+
+        let (dst, already_satisfied) = match spec.op {
             BatchOpKind::Copy | BatchOpKind::Move => {
                 let raw_to = spec.to.as_deref().ok_or_else(|| {
                     FailureInfo::invalid_arg(format!(
@@ -1143,47 +1158,64 @@ pub fn handle_batch(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
                 })?;
                 let resolved_to = ctx.authorize_path(raw_to)?;
                 let dst_display = path_to_display(&resolved_to);
+                let dst_exists = resolved_to.exists();
 
-                if resolved_to.exists() {
-                    return Err(FailureInfo::custom(
-                        "DESTINATION_EXISTS",
-                        format!(
-                            "Batch op #{idx} destination already exists (no-clobber): {dst_display}"
-                        ),
-                        EffectState::None,
-                        RetryPolicy::AfterInputChange,
-                        "Choose a non-existent destination path or remove it first.",
-                    ));
-                }
-
-                if paths_equal_normalized(&src, &resolved_to)
-                    || path_starts_with_normalized(&resolved_to, &src)
+                if parsed.resume_if_satisfied
+                    && dst_exists
+                    && ((spec.op == BatchOpKind::Move && !src_exists)
+                        || (spec.op == BatchOpKind::Copy && src_exists))
                 {
-                    return Err(FailureInfo::custom(
-                        "CYCLIC_OPERATION",
-                        format!(
-                            "Batch op #{idx} target {dst_display} equals or lies inside source {src_display}."
-                        ),
-                        EffectState::None,
-                        RetryPolicy::AfterInputChange,
-                        "Use a destination outside the source directory.",
-                    ));
-                }
+                    (Some(resolved_to), true)
+                } else {
+                    if let Err(e) = meta_res {
+                        return Err(FailureInfo::io_error(
+                            &format!("Batch op #{idx} source not accessible: {src_display}"),
+                            &e,
+                            EffectState::None,
+                        ));
+                    }
 
-                let dst_key = normalized_path_key(&resolved_to);
-                if !seen_destinations.insert(dst_key) {
-                    return Err(FailureInfo::custom(
-                        "DUPLICATE_DESTINATION",
-                        format!("Batch op #{idx} duplicates destination path: {dst_display}"),
-                        EffectState::None,
-                        RetryPolicy::AfterInputChange,
-                        "Ensure each batch destination path is unique.",
-                    ));
+                    if dst_exists {
+                        return Err(FailureInfo::custom(
+                            "DESTINATION_EXISTS",
+                            format!(
+                                "Batch op #{idx} destination already exists (no-clobber): {dst_display}"
+                            ),
+                            EffectState::None,
+                            RetryPolicy::AfterInputChange,
+                            "Choose a non-existent destination path or remove it first.",
+                        ));
+                    }
+
+                    if paths_equal_normalized(&src, &resolved_to)
+                        || path_starts_with_normalized(&resolved_to, &src)
+                    {
+                        return Err(FailureInfo::custom(
+                            "CYCLIC_OPERATION",
+                            format!(
+                                "Batch op #{idx} target {dst_display} equals or lies inside source {src_display}."
+                            ),
+                            EffectState::None,
+                            RetryPolicy::AfterInputChange,
+                            "Use a destination outside the source directory.",
+                        ));
+                    }
+
+                    let dst_key = normalized_path_key(&resolved_to);
+                    if !seen_destinations.insert(dst_key) {
+                        return Err(FailureInfo::custom(
+                            "DUPLICATE_DESTINATION",
+                            format!("Batch op #{idx} duplicates destination path: {dst_display}"),
+                            EffectState::None,
+                            RetryPolicy::AfterInputChange,
+                            "Ensure each batch destination path is unique.",
+                        ));
+                    }
+                    if src_is_dir {
+                        validate_dir_tree_for_copy(ctx, &src, &resolved_to, 0)?;
+                    }
+                    (Some(resolved_to), false)
                 }
-                if src_is_dir {
-                    validate_dir_tree_for_copy(ctx, &src, &resolved_to, 0)?;
-                }
-                Some(resolved_to)
             }
             BatchOpKind::Remove => {
                 if spec.to.is_some() {
@@ -1191,11 +1223,22 @@ pub fn handle_batch(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
                         "Batch op #{idx} (`remove`) must not specify `to`."
                     )));
                 }
-                None
+                if parsed.resume_if_satisfied && !src_exists {
+                    (None, true)
+                } else {
+                    if let Err(e) = meta_res {
+                        return Err(FailureInfo::io_error(
+                            &format!("Batch op #{idx} source not accessible: {src_display}"),
+                            &e,
+                            EffectState::None,
+                        ));
+                    }
+                    (None, false)
+                }
             }
         };
 
-        if matches!(spec.op, BatchOpKind::Move | BatchOpKind::Remove) {
+        if !already_satisfied && matches!(spec.op, BatchOpKind::Move | BatchOpKind::Remove) {
             let src_key = normalized_path_key(&src);
             if !seen_destructive_sources.insert(src_key) {
                 return Err(FailureInfo::custom(
@@ -1215,6 +1258,7 @@ pub fn handle_batch(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
             src,
             dst,
             src_is_dir,
+            already_satisfied,
         });
     }
 
@@ -1254,7 +1298,7 @@ pub fn handle_batch(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
             EffectState::Partial
         };
 
-        if !parsed.dry_run {
+        if !parsed.dry_run && !item.already_satisfied {
             match item.op {
                 BatchOpKind::Copy => {
                     let dst = item.dst.as_ref().expect("validated copy destination");
@@ -1280,6 +1324,7 @@ pub fn handle_batch(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
                         })?;
                         crate::file_cache::invalidate(dst);
                     }
+                    crate::tree_index::invalidate_path(dst);
                 }
                 BatchOpKind::Move => {
                     let dst = item.dst.as_ref().expect("validated move destination");
@@ -1293,7 +1338,6 @@ pub fn handle_batch(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
                         })?;
                     }
                     if let Err(_rename_err) = fs::rename(&item.src, dst) {
-                        // Cross-device fallback: copy then remove.
                         if item.src_is_dir {
                             copy_dir_recursive(ctx, &item.src, dst, effect_on_err, 0)?;
                             fs::remove_dir_all(&item.src).map_err(|e| {
@@ -1327,6 +1371,8 @@ pub fn handle_batch(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
                         crate::file_cache::invalidate(&item.src);
                         crate::file_cache::invalidate(dst);
                     }
+                    crate::tree_index::invalidate_path(&item.src);
+                    crate::tree_index::invalidate_path(dst);
                 }
                 BatchOpKind::Remove => {
                     if item.src_is_dir {
@@ -1348,6 +1394,7 @@ pub fn handle_batch(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
                         })?;
                         crate::file_cache::invalidate(&item.src);
                     }
+                    crate::tree_index::invalidate_path(&item.src);
                 }
             }
         }
@@ -1356,7 +1403,9 @@ pub fn handle_batch(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
             op: item.op.as_str().to_string(),
             path: path_to_display(&item.src),
             to: item.dst.as_deref().map(path_to_display),
-            status: if parsed.dry_run {
+            status: if item.already_satisfied {
+                "already_satisfied".to_string()
+            } else if parsed.dry_run {
                 "planned".to_string()
             } else {
                 "completed".to_string()

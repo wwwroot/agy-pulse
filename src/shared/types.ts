@@ -246,6 +246,8 @@ export interface SearchRequest {
   offset?: number
   limit?: number
   includeHidden?: boolean
+  maxDepth?: number
+  lineNumbers?: boolean
   staged?: boolean
   baseRef?: string
   includeLockfiles?: boolean
@@ -263,6 +265,7 @@ export interface SearchEntry {
   declKind?: string
   before?: string[]
   after?: string[]
+  hitByteOffset?: number
 }
 
 export interface SearchOutcome {
@@ -308,7 +311,7 @@ export interface MutateBatchResultItem {
   op: string
   path: string
   to?: string
-  status: 'ok' | 'planned' | 'failed'
+  status: 'ok' | 'planned' | 'already_satisfied' | 'failed'
   error?: string
 }
 
@@ -325,6 +328,7 @@ export interface MutateRequest {
   maxReplacements?: number
   operations?: MutateBatchOp[]
   dryRun?: boolean
+  resumeIfSatisfied?: boolean
 }
 
 export interface MutateOutcome {

@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.1.3
+
+### Rust engine & search
+- Added a zero-unsafe in-memory workspace tree index (`tree_index.rs`) with 5-second TTL and automatic invalidation on file mutations to accelerate repeated `glob`, `fuzzy`, and `grep` calls.
+- Added `max_depth` support and root-anchored shallow pruning (`./*`) to `pulse_search` `glob`, plus a `MAX_GLOB_VARIANTS` guard.
+- Added `line_numbers` toggle for `grep` `content`/`definitions` modes and `hitByteOffset` reporting on clipped long match lines (>1 KB) for direct `view: "hex"` continuation.
+
+### Mutations, updater & settings
+- Added zero-leftover per-file concurrent write locking (`PulseWriteGuard`) across `write`, `edit`, and `replace` operations, with stale lock reclamation and automatic exclusion from workspace walks.
+- Added `resume_if_satisfied` support for `pulse_mutate` `action: "batch"` so retried `copy`/`move`/`remove` batches report `already_satisfied` instead of failing.
+- Added automatic stale staging directory cleanup (`reclaimStaleUpdateArtifacts`) in `self-updater.ts` and a two-step confirmation (`Defaults` -> `Confirm reset`) in **Settings**.
+
 ## v1.1.2
 
 ### Updates & distribution
@@ -11,7 +23,6 @@
 - Hardened Windows two-slash (`file://C:/...`) and encoded-colon (`file:///c%3A/...`) drive URI normalization across workspace resolution, session hooks, and sidecar UI while preserving UNC shares (`file://server/share`).
 - Added `ENOSPC` / `EDQUOT` emergency spill reclaim and partial-file cleanup in `SpillStore` so low-disk cleanup commands remain unblocked and leave zero orphan files.
 - Synced `SKILL.md` for all four panel views (`Usage`, `Turns`, `Activity`, `Settings`) and v2.40.0 inline sidebar navigation, and added an AI-assisted one-prompt install option to `README.md`.
-- Replaced `assets/logo.svg` with the new bioluminescent **Pulse Jellyfish** mark.
 
 ## v1.1.1
 

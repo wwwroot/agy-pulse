@@ -118,6 +118,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [externalChanged, setExternalChanged] = useState(false)
   const [saving, setSaving] = useState(false)
   const [restoringDefaults, setRestoringDefaults] = useState(false)
+  const [confirmDefaults, setConfirmDefaults] = useState(false)
   const [refreshingShells, setRefreshingShells] = useState(false)
   const [status, setStatus] = useState<{ text: string; kind: 'ok' | 'err' | 'neutral' } | null>(
     null,
@@ -264,10 +265,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleReset = () => {
     setDraft(lastLoadedRef.current)
+    setConfirmDefaults(false)
     setStatus(null)
   }
 
   const handleRestoreDefaults = async () => {
+    if (!confirmDefaults) {
+      setConfirmDefaults(true)
+      setStatus({ text: 'Click Confirm reset to restore all default settings.', kind: 'err' })
+      return
+    }
+    setConfirmDefaults(false)
     setRestoringDefaults(true)
     setStatus(null)
     try {
@@ -781,7 +789,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span className={styles.summaryMetricLabel}>Daemon</span>
                   <span className={styles.runtimeValueRow}>
                     <span className={`${styles.runtimeMetricValue} ${styles.tabular}`}>
-                      v{daemonVersion || '1.1.2'}
+                      v{daemonVersion || '1.1.3'}
                     </span>
                     {updateInfo?.updateAvailable && updateInfo.latestVersion ? (
                       <a
@@ -908,7 +916,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 disabled={busy}
                 onClick={() => void handleRestoreDefaults()}
               >
-                {restoringDefaults ? 'Restoring...' : 'Defaults'}
+                {restoringDefaults ? 'Restoring...' : confirmDefaults ? 'Confirm reset' : 'Defaults'}
               </button>
               <button
                 type="button"

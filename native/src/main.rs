@@ -8,6 +8,8 @@ mod pulse_search;
 mod outline;
 mod protocol;
 mod security;
+mod tree_index;
+mod write_guard;
 
 use crate::protocol::{
     EffectState, FailureInfo, MAX_STDIN_BYTES, MAX_STDOUT_LINE_BYTES, RetryPolicy, WorkerRequest,

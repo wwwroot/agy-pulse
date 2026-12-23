@@ -14,7 +14,16 @@ use serde_json::Value;
 use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 use walkdir::WalkDir;
+
+use crate::tree_index::{self, IndexedPathEntry, WorkspaceTreeSnapshot};
+
+const MAX_GLOB_VARIANTS: usize = 256;
+
+fn default_true() -> bool {
+    true
+}
 
 pub const MAX_WALK_ENTRIES: usize = 25_000;
 pub const MAX_WALK_DEPTH: usize = 64;
@@ -37,6 +46,7 @@ pub struct GlobArgs {
     pub limit: Option<usize>,
     #[serde(default)]
     pub include_hidden: bool,
+    pub max_depth: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
@@ -97,6 +107,8 @@ pub struct GrepArgs {
     pub limit: Option<usize>,
     #[serde(default)]
     pub include_hidden: bool,
+    #[serde(default = "default_true")]
+    pub line_numbers: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
@@ -138,6 +150,8 @@ pub struct GrepEntry {
     pub before: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub after: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hit_byte_offset: Option<usize>,
 }
 
 #[derive(Debug, Serialize)]
@@ -162,6 +176,7 @@ pub struct GrepResult {
 pub struct GlobFilter {
     include: Option<GlobSet>,
     exclude: Option<GlobSet>,
+    root_shallow: bool,
 }
 
 impl GlobFilter {
@@ -170,6 +185,8 @@ impl GlobFilter {
         let mut exc_builder = GlobSetBuilder::new();
         let mut has_inc = false;
         let mut has_exc = false;
+        let mut all_inc_root_shallow = true;
+        let mut total_variants = 0usize;
 
         for raw in patterns {
             let trimmed = raw.trim();
@@ -183,17 +200,32 @@ impl GlobFilter {
             if body.is_empty() {
                 continue;
             }
-            let normalized = body.replace('\\', "/");
-            let normalized = normalized.strip_prefix("./").unwrap_or(&normalized);
+            let normalized_raw = body.replace('\\', "/");
+            let explicit_root_anchor = normalized_raw.starts_with("./");
+            let normalized = normalized_raw.strip_prefix("./").unwrap_or(&normalized_raw);
+
+            let is_single_level_anchored =
+                explicit_root_anchor && !normalized.contains('/') && !normalized.contains("**");
 
             let mut variants = vec![normalized.to_string()];
-            if !normalized.contains('/') {
+            if !normalized.contains('/') && !explicit_root_anchor {
                 variants.push(format!("**/{normalized}"));
+            }
+
+            if !is_neg && !is_single_level_anchored {
+                all_inc_root_shallow = false;
+            }
+
+            total_variants += variants.len();
+            if total_variants > MAX_GLOB_VARIANTS {
+                return Err(FailureInfo::invalid_arg(format!(
+                    "Glob filter exceeds maximum of {MAX_GLOB_VARIANTS} pattern variants."
+                )));
             }
 
             for pat in variants {
                 let glob = GlobBuilder::new(&pat)
-                    .literal_separator(false)
+                    .literal_separator(explicit_root_anchor)
                     .build()
                     .map_err(|e| {
                         FailureInfo::invalid_arg(format!("Invalid glob pattern `{raw}`: {e}"))
@@ -228,7 +260,15 @@ impl GlobFilter {
             None
         };
 
-        Ok(Self { include, exclude })
+        Ok(Self {
+            include,
+            exclude,
+            root_shallow: has_inc && all_inc_root_shallow,
+        })
+    }
+
+    pub fn is_root_shallow(&self) -> bool {
+        self.root_shallow
     }
 
     pub fn is_match(&self, rel_posix: &str) -> bool {
@@ -466,7 +506,74 @@ fn filter_walk_entry(
     true
 }
 
-/// Collect candidate files under `root` (or `[root]` if `root` is a file) with deterministic ordering.
+fn load_or_build_tree_snapshot(
+    ctx: &SecurityContext,
+    root: &Path,
+    include_hidden: bool,
+) -> std::sync::Arc<WorkspaceTreeSnapshot> {
+    if let Some(cached) = tree_index::lookup(root, include_hidden) {
+        return cached;
+    }
+
+    let gitignore = if include_hidden {
+        None
+    } else {
+        Some(RefCell::new(GitignoreMatcher::load(ctx, root)))
+    };
+
+    let mut entries = Vec::new();
+    let mut scanned = 0usize;
+    let mut scan_complete = true;
+
+    let walker = WalkDir::new(root)
+        .follow_links(false)
+        .max_depth(MAX_WALK_DEPTH)
+        .into_iter()
+        .filter_entry(|entry| filter_walk_entry(ctx, gitignore.as_ref(), entry, include_hidden));
+
+    for entry in walker.flatten() {
+        if entry.depth() == 0 {
+            continue;
+        }
+        scanned += 1;
+        if scanned > MAX_WALK_ENTRIES {
+            scan_complete = false;
+            break;
+        }
+        let is_dir = entry.file_type().is_dir();
+        let is_file = entry.file_type().is_file();
+        if !is_dir && !is_file {
+            continue;
+        }
+        let meta = entry.metadata().ok();
+        let bytes = meta.as_ref().filter(|m| m.is_file()).map(|m| m.len()).unwrap_or(0);
+        let modified_ms = meta.as_ref().map(metadata_mtime_ms).unwrap_or(0);
+        let path = entry.into_path();
+        let rel_posix = relative_posix_path(root, &path);
+        let display = path_to_display(&path);
+        entries.push(IndexedPathEntry {
+            path,
+            rel_posix,
+            display,
+            is_dir,
+            is_file,
+            bytes,
+            modified_ms,
+        });
+    }
+
+    tree_index::store(
+        root.to_path_buf(),
+        include_hidden,
+        WorkspaceTreeSnapshot {
+            built_at: Instant::now(),
+            scan_complete,
+            scanned: scanned.min(MAX_WALK_ENTRIES),
+            entries,
+        },
+    )
+}
+
 pub fn collect_candidate_files(
     ctx: &SecurityContext,
     root: &Path,
@@ -488,45 +595,22 @@ pub fn collect_candidate_files(
         return Ok((vec![root.to_path_buf()], 1, true));
     }
 
-    let gitignore = if include_hidden {
-        None
-    } else {
-        Some(RefCell::new(GitignoreMatcher::load(ctx, root)))
-    };
-
+    let snapshot = load_or_build_tree_snapshot(ctx, root, include_hidden);
     let mut files = Vec::new();
-    let mut scanned = 0usize;
-    let mut scan_complete = true;
-
-    let walker = WalkDir::new(root)
-        .follow_links(false)
-        .max_depth(MAX_WALK_DEPTH)
-        .into_iter()
-        .filter_entry(|entry| filter_walk_entry(ctx, gitignore.as_ref(), entry, include_hidden));
-
-    for entry in walker.flatten() {
-        if entry.depth() == 0 {
+    for entry in &snapshot.entries {
+        if !entry.is_file {
             continue;
         }
-        scanned += 1;
-        if scanned > MAX_WALK_ENTRIES {
-            scan_complete = false;
-            break;
-        }
-        if !entry.file_type().is_file() {
+        if let Some(filter) = glob_filter
+            && !filter.is_match(&entry.rel_posix)
+        {
             continue;
         }
-        if let Some(filter) = glob_filter {
-            let rel = relative_posix_path(root, entry.path());
-            if !filter.is_match(&rel) {
-                continue;
-            }
-        }
-        files.push(entry.into_path());
+        files.push(entry.path.clone());
     }
 
     files.sort_by(|a, b| path_to_display(a).cmp(&path_to_display(b)));
-    Ok((files, scanned.min(MAX_WALK_ENTRIES), scan_complete))
+    Ok((files, snapshot.scanned, snapshot.scan_complete))
 }
 
 pub fn handle_glob(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
@@ -536,63 +620,102 @@ pub fn handle_glob(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
     let root = ctx.authorize_optional_root(parsed.path.as_deref())?;
     let filter = GlobFilter::compile(&parsed.pattern)?;
     let limit = parsed.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
-    let gitignore = if parsed.include_hidden {
-        None
-    } else {
-        Some(RefCell::new(GitignoreMatcher::load(ctx, &root)))
-    };
+    let effective_max_depth = parsed
+        .max_depth
+        .map(|d| d.clamp(1, MAX_WALK_DEPTH))
+        .unwrap_or(if filter.is_root_shallow() {
+            1
+        } else {
+            MAX_WALK_DEPTH
+        });
 
     let mut matched = Vec::new();
-    let mut scanned = 0usize;
-    let mut scan_complete = true;
+    let scanned: usize;
+    let scan_complete: bool;
 
-    let walker = WalkDir::new(&root)
-        .follow_links(false)
-        .max_depth(MAX_WALK_DEPTH)
-        .into_iter()
-        .filter_entry(|entry| {
-            filter_walk_entry(ctx, gitignore.as_ref(), entry, parsed.include_hidden)
-        });
+    if effective_max_depth < MAX_WALK_DEPTH {
+        let gitignore = if parsed.include_hidden {
+            None
+        } else {
+            Some(RefCell::new(GitignoreMatcher::load(ctx, &root)))
+        };
+        let mut local_scanned = 0usize;
+        let mut local_complete = true;
 
-    for entry in walker.flatten() {
-        if entry.depth() == 0 {
-            continue;
+        let walker = WalkDir::new(&root)
+            .follow_links(false)
+            .max_depth(effective_max_depth)
+            .into_iter()
+            .filter_entry(|entry| {
+                filter_walk_entry(ctx, gitignore.as_ref(), entry, parsed.include_hidden)
+            });
+
+        for entry in walker.flatten() {
+            if entry.depth() == 0 {
+                continue;
+            }
+            local_scanned += 1;
+            if local_scanned > MAX_WALK_ENTRIES {
+                local_complete = false;
+                break;
+            }
+
+            let is_dir = entry.file_type().is_dir();
+            let is_file = entry.file_type().is_file();
+            match parsed.kind {
+                EntryKindFilter::File if !is_file => continue,
+                EntryKindFilter::Directory if !is_dir => continue,
+                EntryKindFilter::All if !is_file && !is_dir => continue,
+                _ => {}
+            }
+
+            let rel = relative_posix_path(&root, entry.path());
+            if !filter.is_match(&rel) {
+                continue;
+            }
+
+            let meta = entry.metadata().ok();
+            let bytes = meta.as_ref().filter(|m| m.is_file()).map(|m| m.len()).unwrap_or(0);
+            let modified_ms = meta.as_ref().map(metadata_mtime_ms).unwrap_or(0);
+
+            matched.push(GlobEntry {
+                path: path_to_display(entry.path()),
+                kind: if is_dir {
+                    "directory".to_string()
+                } else {
+                    "file".to_string()
+                },
+                bytes,
+                modified_ms,
+            });
         }
-        scanned += 1;
-        if scanned > MAX_WALK_ENTRIES {
-            scan_complete = false;
-            break;
+        scanned = local_scanned;
+        scan_complete = local_complete;
+    } else {
+        let snapshot = load_or_build_tree_snapshot(ctx, &root, parsed.include_hidden);
+        scanned = snapshot.scanned;
+        scan_complete = snapshot.scan_complete;
+        for entry in &snapshot.entries {
+            match parsed.kind {
+                EntryKindFilter::File if !entry.is_file => continue,
+                EntryKindFilter::Directory if !entry.is_dir => continue,
+                EntryKindFilter::All if !entry.is_file && !entry.is_dir => continue,
+                _ => {}
+            }
+            if !filter.is_match(&entry.rel_posix) {
+                continue;
+            }
+            matched.push(GlobEntry {
+                path: entry.display.clone(),
+                kind: if entry.is_dir {
+                    "directory".to_string()
+                } else {
+                    "file".to_string()
+                },
+                bytes: entry.bytes,
+                modified_ms: entry.modified_ms,
+            });
         }
-
-        let is_dir = entry.file_type().is_dir();
-        let is_file = entry.file_type().is_file();
-
-        match parsed.kind {
-            EntryKindFilter::File if !is_file => continue,
-            EntryKindFilter::Directory if !is_dir => continue,
-            EntryKindFilter::All if !is_file && !is_dir => continue,
-            _ => {}
-        }
-
-        let rel = relative_posix_path(&root, entry.path());
-        if !filter.is_match(&rel) {
-            continue;
-        }
-
-        let meta = entry.metadata().ok();
-        let bytes = meta.as_ref().filter(|m| m.is_file()).map(|m| m.len()).unwrap_or(0);
-        let modified_ms = meta.as_ref().map(metadata_mtime_ms).unwrap_or(0);
-
-        matched.push(GlobEntry {
-            path: path_to_display(entry.path()),
-            kind: if is_dir {
-                "directory".to_string()
-            } else {
-                "file".to_string()
-            },
-            bytes,
-            modified_ms,
-        });
     }
 
     match parsed.sort {
@@ -799,6 +922,7 @@ struct LineMatch {
     decl_kind: Option<&'static str>,
     before: Option<Vec<String>>,
     after: Option<Vec<String>>,
+    hit_byte_offset: usize,
 }
 
 pub fn is_likely_binary(bytes: &[u8]) -> bool {
@@ -859,13 +983,13 @@ pub fn handle_grep(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
             let mut raw_bytes = 0u64;
             let mut matches = Vec::new();
 
+            let text_base_ptr = text.as_ptr() as usize;
             for (idx, line) in lines.iter().enumerate() {
-                if !regex.is_match(line) {
+                let Some(first_match) = regex.find(line) else {
                     continue;
-                }
+                };
                 total_matches += 1;
                 let line_no = idx + 1;
-                // Estimate raw uncompressed match line bytes: "path:line:text\n"
                 raw_bytes += (display.len() + 1 + 6 + 1 + line.len() + 1) as u64;
 
                 if need_lines {
@@ -877,6 +1001,9 @@ pub fn handle_grep(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
                     if mode == GrepOutputMode::Definitions && decl_kind.is_none() {
                         continue;
                     }
+
+                    let line_byte_start = (line.as_ptr() as usize).saturating_sub(text_base_ptr);
+                    let hit_byte_offset = line_byte_start + first_match.start();
 
                     let before = if mode == GrepOutputMode::Content && before_ctx > 0 {
                         let start = idx.saturating_sub(before_ctx);
@@ -902,6 +1029,7 @@ pub fn handle_grep(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
                         decl_kind,
                         before,
                         after,
+                        hit_byte_offset,
                     });
                 }
             }
@@ -940,6 +1068,7 @@ pub fn handle_grep(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
                 decl_kind: None,
                 before: None,
                 after: None,
+                hit_byte_offset: None,
             })
             .collect(),
         GrepOutputMode::FilesWithMatches => hits
@@ -952,6 +1081,7 @@ pub fn handle_grep(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
                 decl_kind: None,
                 before: None,
                 after: None,
+                hit_byte_offset: None,
             })
             .collect(),
         GrepOutputMode::Definitions => {
@@ -961,11 +1091,12 @@ pub fn handle_grep(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
                     defs.push(GrepEntry {
                         path: h.path.clone(),
                         count: None,
-                        line: Some(m.line),
+                        line: parsed.line_numbers.then_some(m.line),
                         text: Some(m.text),
                         decl_kind: m.decl_kind.map(str::to_string),
                         before: None,
                         after: None,
+                        hit_byte_offset: Some(m.hit_byte_offset),
                     });
                 }
             }
@@ -981,11 +1112,12 @@ pub fn handle_grep(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
                     content_entries.push(GrepEntry {
                         path: h.path.clone(),
                         count: None,
-                        line: Some(m.line),
+                        line: parsed.line_numbers.then_some(m.line),
                         text: Some(m.text),
                         decl_kind: None,
                         before: m.before,
                         after: m.after,
+                        hit_byte_offset: Some(m.hit_byte_offset),
                     });
                 }
             }
@@ -994,7 +1126,7 @@ pub fn handle_grep(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
     };
 
     let ipc_budget = ctx.ipc_payload_budget();
-    let per_line_cap = (ipc_budget / 2).clamp(2_048, 131_072);
+    let per_line_cap = (ipc_budget / 8).clamp(512, 1_024);
     let mut budget_truncated = false;
 
     let (entries, next_offset) = if mode == GrepOutputMode::Summary {
@@ -1007,11 +1139,13 @@ pub fn handle_grep(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
         let mut used_bytes = 384usize;
 
         for mut entry in all_entries.into_iter().skip(offset).take(end - offset) {
+            let mut text_clipped = false;
             if let Some(text) = entry.text.as_mut() {
                 let (clipped, did_clip) =
                     truncate_to_json_budget(text, per_line_cap, "...[truncated]");
                 if did_clip {
                     *text = clipped;
+                    text_clipped = true;
                     budget_truncated = true;
                 }
             }
@@ -1036,16 +1170,21 @@ pub fn handle_grep(ctx: &SecurityContext, args: Value) -> WorkerResult<Value> {
                 }
             }
 
+            let saved_hit_byte = entry.hit_byte_offset;
+            if !text_clipped {
+                entry.hit_byte_offset = None;
+            }
+
             let entry_cost = estimate_grep_entry_json_bytes(&entry);
             if used_bytes + entry_cost > ipc_budget {
                 if paged.is_empty() {
-                    // Ensure at least one entry fits inside the IPC ceiling.
-                    let remaining = ipc_budget.saturating_sub(used_bytes + json_escaped_len(&entry.path) + 128);
+                    let remaining = ipc_budget.saturating_sub(used_bytes + json_escaped_len(&entry.path) + 160);
                     if let Some(text) = entry.text.as_mut() {
                         let (clipped, did_clip) =
                             truncate_to_json_budget(text, remaining.max(256), "...[truncated]");
                         if did_clip {
                             *text = clipped;
+                            entry.hit_byte_offset = saved_hit_byte;
                         }
                     }
                     entry.before = None;

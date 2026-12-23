@@ -6,8 +6,10 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -136,9 +138,39 @@ function installBinarySafe(srcBuf: Buffer, destPath: string, isWin: boolean): vo
   }
 }
 
+const UPDATE_STAGE_PREFIX = 'agy-pulse-update-'
+const STALE_STAGE_AGE_MS = 30 * 60 * 1000
+
+export function reclaimStaleUpdateArtifacts(baseTempDir = tmpdir(), maxAgeMs = STALE_STAGE_AGE_MS): number {
+  let removed = 0
+  let entries: string[]
+  try {
+    entries = readdirSync(baseTempDir)
+  } catch {
+    return 0
+  }
+  const now = Date.now()
+  for (const name of entries) {
+    if (!name.startsWith(UPDATE_STAGE_PREFIX)) continue
+    const full = path.join(baseTempDir, name)
+    try {
+      const st = statSync(full)
+      if (!st.isDirectory()) continue
+      if (now - st.mtimeMs >= maxAgeMs) {
+        rmSync(full, { recursive: true, force: true })
+        removed += 1
+      }
+    } catch {
+      continue
+    }
+  }
+  return removed
+}
+
 export async function installReleaseUpdate(
   options: SelfUpdateOptions,
 ): Promise<UpdateInstallResult> {
+  reclaimStaleUpdateArtifacts()
   const fromVersion = options.currentVersion.trim().replace(/^v/i, '')
   const platform = options.platform ?? process.platform
   const arch = options.arch ?? process.arch
