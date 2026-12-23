@@ -81,7 +81,7 @@ The sidecar panel (`sidecar://agy-pulse/pulse/`) updates live across four tabs:
 | `pulse_search` | `.gitignore`-aware `glob` (with `max_depth` and shallow root pruning), `fuzzy` lookup, 5-mode `grep` (with `line_numbers` and `hitByteOffset` on clipped lines), and compact `git_status` / `git_diff` |
 | `pulse_mutate` | Atomic edit and write with per-file concurrent write locking, optional compare-and-swap (`expected_revision`), diff preview, workspace `replace`, and resumable `batch` ops (`resume_if_satisfied`) |
 | `pulse_read_doc` | Native `CSV`, `TSV`, `DOCX`, and `PDF` pagination inside Rust |
-| `pulse_exec` | Shell execution (single command or parallel `commands[]`), passing-log folding, JSON/build digests, and background timeout promotion |
+| `pulse_exec` | Shell execution (single command, parallel `commands[]`, direct inline `code` via `python`/`node`, or persistent stateful `python-repl`/`node-repl` sessions), passing-log folding, JSON/build digests, and background timeout promotion |
 | `pulse_job` | Blocking output wait (`wait: true`), stdin forwarding, status, and process-tree kill for background jobs |
 | `pulse_result` | Line-bounded paging and regex search over `ref://spill/...` files, plus live session stats and host MCP diagnostics |
 
@@ -91,6 +91,7 @@ Key engine behaviors:
 - Per-file write locking: mutations acquire an advisory lock with automatic cleanup on drop so concurrent writers cannot clobber each other or leave lock files behind.
 - Auto-outline on overflow: when a multi-file read exceeds the inline budget, large code files fall back to structural outlines while full content stays available through spill paging.
 - Compact shell and JSON output: passing test and build logs fold down, valid JSON between 8 KiB and 2 MiB collapses into a `[JSON Digest]`, and commands approaching Antigravity's 180s MCP timeout promote to background jobs at 165s.
+- Direct inline runtimes and stateful REPLs: `pulse_exec` can pipe inline `code` directly to `python` or `node` without shell quoting overhead, or run persistent per-conversation `python-repl` and `node-repl` sessions so loaded files, imports, and helper functions stay warm in memory across calls.
 - Multi-workspace hooks: `SessionStart` and `PreInvocation` bind each conversation to its own workspace roots so parallel chats in different repositories do not mix state.
 - Swarm workers: Antigravity does not expose plugin MCP servers inside `/swarm` workers, so the hook points workers at the CLI interface instead:
 

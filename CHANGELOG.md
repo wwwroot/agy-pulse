@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.2.0
+
+### Direct inline runtimes & persistent REPLs
+- Added direct inline `code` execution to `pulse_exec` with `shell: "python"` and `shell: "node"`, piping scripts straight to the interpreter without OS shell startup or quoting overhead.
+- Added persistent per-conversation stateful sessions (`shell: "python-repl"` and `shell: "node-repl"`) with framed JSON IPC, automatic idle reaping (15 min), LRU cap, timeout auto-recycle, and `reset_repl: true` support so loaded binaries, imports, and variables stay warm across turns.
+- Updated `rules/AGENTS.md` and `pulse_exec` formatting (`repl=new|warm|reset`) so agents automatically prefer direct runtimes and stateful REPLs over quoted shell one-liners.
+
 ## v1.1.3
 
 ### Rust engine & search

@@ -13,6 +13,12 @@ import type { SessionManager } from './session-manager.ts'
 import type { ShellDiscovery } from './shells.ts'
 import type { SpillStore } from './spill-store.ts'
 import { estimateTokensFromBytes, type TelemetryStore } from './telemetry-store.ts'
+import {
+  isDirectRuntimeShell,
+  isPersistentReplShell,
+  PulseRuntimeManager,
+  type DirectRuntimeId,
+} from './runtime-repl.ts'
 
 const MAX_SCRIPT_SCAN_BYTES = 512 * 1024
 const EXIT_STREAM_GRACE_MS = 150
@@ -65,6 +71,12 @@ function truncateUtf8(text: string, maxBytes: number): { text: string; truncated
 function makeCommandPreview(req: ExecRequest): string {
   if (req.scriptPath && req.scriptPath.trim()) {
     return `[script] ${req.scriptPath.trim()}`
+  }
+  if (req.code && req.code.trim()) {
+    const oneLine = req.code.replace(/\s+/g, ' ').trim()
+    const tag = req.shell || 'python'
+    const body = oneLine.length > 160 ? `${oneLine.slice(0, 157)}...` : oneLine
+    return `[${tag}] ${body}`
   }
   const oneLine = (req.command || '').replace(/\s+/g, ' ').trim()
   return oneLine.length > 180 ? `${oneLine.slice(0, 177)}...` : oneLine
@@ -129,6 +141,7 @@ export class ExecEngine {
   private readonly fallbackActivityStore?: ActivityStore
   private readonly fallbackTelemetryStore?: TelemetryStore
   private readonly getWorkspaceRoots: (sessionId?: string) => Promise<string[]>
+  private readonly runtimeManager = new PulseRuntimeManager()
 
   constructor(deps: ExecEngineDeps) {
     this.configStore = deps.configStore
@@ -139,6 +152,10 @@ export class ExecEngine {
     this.fallbackActivityStore = deps.activityStore
     this.fallbackTelemetryStore = deps.telemetryStore
     this.getWorkspaceRoots = deps.getWorkspaceRoots
+  }
+
+  dispose(): void {
+    this.runtimeManager.disposeAll()
   }
 
   async execute(
@@ -210,16 +227,21 @@ export class ExecEngine {
 
     const hasCommand = typeof req.command === 'string' && req.command.trim().length > 0
     const hasScriptPath = typeof req.scriptPath === 'string' && req.scriptPath.trim().length > 0
-    if (hasCommand === hasScriptPath) {
+    const hasCode = typeof req.code === 'string' && req.code.trim().length > 0
+    const directRuntimeRequested = isDirectRuntimeShell(req.shell)
+    const modeCount = Number(hasCommand) + Number(hasScriptPath) + Number(hasCode)
+
+    if (modeCount !== 1) {
       return reject({
         code: 'INVALID_EXEC_ARGS',
-        message: hasCommand
-          ? 'Both "command" and "scriptPath" were provided. Provide exactly one.'
-          : 'Neither "command" nor "scriptPath" was provided. Provide exactly one.',
+        message:
+          modeCount > 1
+            ? 'Parameters "command", "code", and "scriptPath" are mutually exclusive. Provide exactly one.'
+            : 'One of "command", "code", or "scriptPath" must be provided.',
         effectState: 'none',
         retry: 'after-input-change',
         nextAction:
-          'Specify either "command" for a short shell expression or "scriptPath" for a script file inside the workspace.',
+          'Specify "command" for a shell command, "code" for inline Python/Node execution, or "scriptPath" for a workspace script.',
       })
     }
 
@@ -257,6 +279,263 @@ export class ExecEngine {
           nextAction: 'Verify the working directory path and permissions.',
         },
         req.shell || 'auto',
+        cwd,
+      )
+    }
+
+    if (hasCode || (directRuntimeRequested && hasCommand)) {
+      const runtime: DirectRuntimeId = isDirectRuntimeShell(req.shell) ? req.shell : 'python'
+      const inlineCode = hasCode ? req.code! : req.command!
+
+      if (req.runInBackground) {
+        return reject(
+          {
+            code: 'INVALID_EXEC_ARGS',
+            message: `Background mode is not supported with inline runtime "${runtime}".`,
+            effectState: 'none',
+            retry: 'after-input-change',
+            nextAction: 'Omit runInBackground or run a script file via an OS shell for background jobs.',
+          },
+          runtime,
+          cwd,
+        )
+      }
+
+      if (config.enableCredentialFence) {
+        const cwdFence = checkCredentialFence(cwd)
+        if (cwdFence.blocked && cwdFence.failure) {
+          return reject(cwdFence.failure, runtime, cwd)
+        }
+        const codeFence = checkCredentialFence('', inlineCode)
+        if (codeFence.blocked && codeFence.failure) {
+          return reject(codeFence.failure, runtime, cwd)
+        }
+      }
+
+      if (config.enableDownloadGuard) {
+        const dlGuard = checkDownloadGuard(inlineCode, runtime, config.downloadGuardTemplate)
+        if (dlGuard.blocked && dlGuard.failure) {
+          return reject(dlGuard.failure, runtime, cwd)
+        }
+      }
+
+      const timeoutMs = Math.max(
+        1000,
+        Math.min(config.maxTimeoutMs, req.timeoutMs ?? config.defaultTimeoutMs),
+      )
+      const env = buildNonInteractiveEnv(req.env)
+
+      if (mirror && activityStore) {
+        activityStore.record({
+          id,
+          kind: 'exec',
+          source,
+          description,
+          commandPreview,
+          shell: runtime,
+          cwd,
+          status: 'running',
+          exitCode: null,
+          durationMs: 0,
+          startedAt,
+          sessionId: effectiveSessionId,
+          anomaly: false,
+          acknowledged: true,
+        })
+      }
+
+      const rtRes = await this.runtimeManager.execute({
+        runtime,
+        code: inlineCode,
+        cwd,
+        env,
+        timeoutMs,
+        sessionKey: effectiveSessionId || 'default',
+        resetRepl: Boolean(req.resetRepl),
+      })
+
+      const durationMs = Math.max(0, Date.now() - startedAt)
+
+      if (rtRes.errorCode) {
+        const failure: FailureInfo = {
+          code: rtRes.errorCode,
+          message: rtRes.errorMessage || `Failed to launch runtime "${runtime}".`,
+          effectState: 'none',
+          retry: 'after-input-change',
+          nextAction:
+            runtime.startsWith('python')
+              ? 'Ensure Python 3 is installed in PATH or use shell "node" / "node-repl".'
+              : 'Verify the runtime environment and retry.',
+        }
+        if (mirror && activityStore) {
+          activityStore.update(id, {
+            status: 'failed',
+            exitCode: null,
+            effectState: failure.effectState,
+            errorCode: failure.code,
+            durationMs,
+            endedAt: Date.now(),
+            outputPreview: failure.message,
+            anomaly: true,
+            acknowledged: false,
+          })
+        }
+        return {
+          status: 'failed',
+          kind: 'foreground',
+          id,
+          description,
+          shell: runtime,
+          cwd,
+          exitCode: null,
+          signal: null,
+          timedOut: false,
+          cancelled: false,
+          durationMs,
+          stdout: '',
+          stderr: rtRes.stderr,
+          stdoutTruncated: false,
+          stderrTruncated: false,
+          failure,
+        }
+      }
+
+      const fullStdout = rtRes.stdout
+      const fullStderr = rtRes.stderr
+      const rawCombinedBytes =
+        Buffer.byteLength(fullStdout, 'utf-8') + Buffer.byteLength(fullStderr, 'utf-8')
+      const compactedOut = compactTerminalStream(fullStdout, config.enableJsonDigest)
+      const compactedErr = compactTerminalStream(fullStderr, false)
+      const cleanStdout = compactedOut.text
+      const cleanStderr = compactedErr.text
+      const compactedBytes =
+        Buffer.byteLength(cleanStdout, 'utf-8') + Buffer.byteLength(cleanStderr, 'utf-8')
+
+      let refId: string | undefined
+      let spillPath: string | undefined
+      let inlineStdout = cleanStdout
+      let inlineStderr = cleanStderr
+      let stdoutTruncated = false
+      let stderrTruncated = false
+
+      if (compactedBytes > config.maxInlineBytes) {
+        try {
+          const saved = this.spillStore.save({
+            stdout: fullStdout,
+            stderr: fullStderr,
+            sessionId: effectiveSessionId,
+            meta: {
+              tool: 'pulse_exec',
+              execId: id,
+              description,
+              shell: runtime,
+              cwd,
+              exitCode: rtRes.exitCode,
+              durationMs,
+            },
+          })
+          refId = saved.refId
+          spillPath = saved.spillPath
+        } catch {
+          // ignore non-fatal spill failure
+        }
+        const stderrBudget =
+          cleanStderr.length === 0 ? 0 : Math.min(Math.floor(config.maxInlineBytes * 0.35), 2400)
+        const stdoutBudget = Math.max(512, config.maxInlineBytes - stderrBudget)
+        const truncOut = truncateUtf8(cleanStdout, stdoutBudget)
+        const truncErr = truncateUtf8(cleanStderr, stderrBudget)
+        inlineStdout = truncOut.text
+        inlineStderr = truncErr.text
+        stdoutTruncated = truncOut.truncated
+        stderrTruncated = truncErr.truncated
+      }
+
+      const deliveredBytes =
+        Buffer.byteLength(inlineStdout, 'utf-8') + Buffer.byteLength(inlineStderr, 'utf-8')
+      const savedBytes = Math.max(0, rawCombinedBytes - deliveredBytes)
+
+      if (telemetryStore && savedBytes > 0) {
+        telemetryStore.record({
+          rawBytes: rawCombinedBytes,
+          deliveredBytes,
+          savedBytes,
+          durationMs,
+          isShellExec: true,
+          primaryCategory: 'spillover',
+        })
+      }
+
+      const succeeded = !rtRes.timedOut && rtRes.exitCode === 0
+      const failure: FailureInfo | undefined = rtRes.timedOut
+        ? {
+            code: 'EXEC_TIMEOUT',
+            message: `Inline ${runtime} execution exceeded timeout of ${timeoutMs} ms.`,
+            effectState: 'unknown',
+            retry: 'after-input-change',
+            nextAction: isPersistentReplShell(runtime)
+              ? 'The REPL worker was recycled automatically. Increase timeout_ms or simplify the snippet.'
+              : 'Increase timeout_ms or optimize the script.',
+          }
+        : !succeeded
+          ? {
+              code: 'NON_ZERO_EXIT',
+              message: `${runtime} exited with status code ${rtRes.exitCode}.`,
+              effectState: 'unknown',
+              retry: 'after-input-change',
+              nextAction: 'Inspect stdout/stderr to diagnose the failure before retrying.',
+            }
+          : undefined
+
+      if (mirror && activityStore) {
+        activityStore.update(id, {
+          status: succeeded ? 'completed' : 'failed',
+          exitCode: rtRes.exitCode,
+          effectState: failure ? failure.effectState : 'applied',
+          errorCode: failure?.code,
+          durationMs,
+          endedAt: Date.now(),
+          refId,
+          outputPreview: (inlineStdout || inlineStderr || failure?.message || '').slice(0, 1024),
+          anomaly: !succeeded,
+          acknowledged: succeeded,
+        })
+      }
+
+      return {
+        status: succeeded ? 'completed' : 'failed',
+        kind: 'foreground',
+        id,
+        description,
+        shell: runtime,
+        cwd,
+        exitCode: rtRes.exitCode,
+        signal: rtRes.signal,
+        timedOut: rtRes.timedOut,
+        cancelled: false,
+        durationMs,
+        stdout: inlineStdout,
+        stderr: inlineStderr,
+        stdoutTruncated,
+        stderrTruncated,
+        refId,
+        spillPath,
+        ...(isPersistentReplShell(runtime)
+          ? { replReused: rtRes.replReused, replReset: rtRes.replReset }
+          : {}),
+        ...(failure ? { failure } : {}),
+      }
+    }
+
+    if (directRuntimeRequested) {
+      return reject(
+        {
+          code: 'INVALID_EXEC_ARGS',
+          message: `Direct runtime "${req.shell}" requires inline "code" (not "scriptPath").`,
+          effectState: 'none',
+          retry: 'after-input-change',
+          nextAction: 'Pass inline "code" when using python, node, python-repl, or node-repl.',
+        },
+        req.shell,
         cwd,
       )
     }
@@ -300,7 +579,8 @@ export class ExecEngine {
     }
 
     // Resolve shell early so error messages and Download Guard have the concrete shell ID.
-    const shellInfo = await this.shellDiscovery.resolveShell(req.shell, config.defaultShell)
+    const requestedOsShell = isDirectRuntimeShell(req.shell) ? undefined : req.shell
+    const shellInfo = await this.shellDiscovery.resolveShell(requestedOsShell, config.defaultShell)
     if (!shellInfo) {
       const available = (await this.shellDiscovery.detect())
         .filter((s) => s.available)

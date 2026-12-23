@@ -183,7 +183,7 @@ describe('v1.1.0 Speed & Anti-Bloat Upgrades', () => {
           AGY_PULSE_WORKSPACE_ROOT: root,
         },
       })
-      const client = new Client({ name: 'v110-test', version: '1.1.3' })
+      const client = new Client({ name: 'v110-test', version: '1.2.0' })
       await client.connect(transport)
       try {
         // 1. pulse_search(action="glob") without pattern defaults to "**/*"

@@ -829,6 +829,9 @@ export function formatExecOutcome(outcome: ExecOutcome): McpToolResult {
     `exit=${outcome.exitCode === null ? 'null' : String(outcome.exitCode)}`,
     `duration=${formatDuration(outcome.durationMs)}`,
   ]
+  if (outcome.replReset) headerParts.push('repl=reset')
+  else if (outcome.replReused === true) headerParts.push('repl=warm')
+  else if (outcome.replReused === false) headerParts.push('repl=new')
   if (outcome.signal) headerParts.push(`signal=${outcome.signal}`)
   if (outcome.timedOut) headerParts.push('timedOut=true')
   if (outcome.cancelled) headerParts.push('cancelled=true')
@@ -1178,7 +1181,7 @@ export function formatStats(params: {
   const sessionScope = params.sessionScope ?? 'conversation'
   const sessions = params.sessions ?? []
   const daemonVersion = params.daemonVersion ?? sync.version
-  const mcpVersion = params.mcpVersion ?? sync.mcpVersion ?? '1.1.3'
+  const mcpVersion = params.mcpVersion ?? sync.mcpVersion ?? '1.2.0'
   const versionSkewWarning =
     sync.connected && daemonVersion && mcpVersion && daemonVersion !== mcpVersion
       ? `Version skew detected: daemon v${daemonVersion} vs MCP server v${mcpVersion}. Restart Antigravity or reload the plugin.`

@@ -11,6 +11,8 @@ export type ShellId =
 
 export type ConcreteShellId = Exclude<ShellId, 'auto'>
 
+export type ExecShellId = ShellId | 'python' | 'node' | 'python-repl' | 'node-repl'
+
 export interface ShellInfo {
   id: ConcreteShellId
   label: string
@@ -97,12 +99,14 @@ export const DEFAULT_TERMINAL_CONFIG: TerminalConfig = {
 export interface ExecRequest {
   description?: string
   command?: string
+  code?: string
   scriptPath?: string
-  shell?: ShellId
+  shell?: ExecShellId
   workdir?: string
   timeoutMs?: number
   graceMs?: number
   runInBackground?: boolean
+  resetRepl?: boolean
   env?: Record<string, string>
   includeDiagnostics?: boolean
   mirrorToActivity?: boolean
@@ -128,6 +132,8 @@ export interface ExecOutcome {
   refId?: string
   spillPath?: string
   jsonDigest?: JsonDigest
+  replReused?: boolean
+  replReset?: boolean
   guidance?: string
   failure?: FailureInfo
 }

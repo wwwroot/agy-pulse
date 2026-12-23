@@ -8,6 +8,7 @@ import {
 import type {
   ExecOutcome,
   ExecRequest,
+  ExecShellId,
   FailureInfo,
   HostHealthSnapshot,
   JobOutputResponse,
@@ -122,7 +123,15 @@ const VALID_SHELL_IDS: readonly ShellId[] = [
   'sh',
 ]
 
-const SHELL_ID_SET = new Set<string>(VALID_SHELL_IDS)
+const VALID_EXEC_SHELL_IDS: readonly ExecShellId[] = [
+  ...VALID_SHELL_IDS,
+  'python',
+  'node',
+  'python-repl',
+  'node-repl',
+]
+
+const SHELL_ID_SET = new Set<string>(VALID_EXEC_SHELL_IDS)
 const HEX_64_RE = /^[0-9a-fA-F]{64}$/
 
 const COMMON_ALIAS_HINTS: Record<string, string> = {
@@ -155,6 +164,7 @@ const COMMON_ALIAS_HINTS: Record<string, string> = {
   maxDepth: 'max_depth',
   lineNumbers: 'line_numbers',
   resumeIfSatisfied: 'resume_if_satisfied',
+  resetRepl: 'reset_repl',
 }
 
 export const TOOL_DEFINITIONS: Tool[] = [
@@ -360,33 +370,42 @@ export const TOOL_DEFINITIONS: Tool[] = [
   {
     name: 'pulse_exec',
     description:
-      'Structured workspace shell execution (command XOR script_path XOR parallel commands[]) with multi-shell routing, env hygiene, smart/JSON digest, spillover cache, and timeout auto-promotion.',
+      'Structured workspace execution (command XOR code XOR script_path XOR commands[]) with direct Python/Node runtimes, persistent python-repl/node-repl sessions, log folding, JSON digest, and spill cache.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
       required: ['description'],
       properties: {
         description: { type: 'string', description: 'Short 4–10 word summary of the command(s).' },
-        command: { type: 'string', description: 'Shell command string (XOR script_path / commands).' },
+        command: { type: 'string', description: 'Shell command string (XOR code / script_path / commands).' },
+        code: {
+          type: 'string',
+          description:
+            'Inline Python or Node code executed directly without shell quoting (use with shell: python|node|python-repl|node-repl).',
+        },
         commands: {
           type: 'array',
           items: { type: 'string' },
           description:
-            'Run 1–16 independent foreground shell commands in parallel in one tool call (XOR command / script_path).',
+            'Run 1–16 independent foreground shell commands in parallel in one tool call.',
         },
         script_path: {
           type: 'string',
           description:
-            'Workspace script path; prefer for multi-line/quoted/non-ASCII scripts (XOR command / commands).',
+            'Workspace script path (XOR command / code / commands).',
         },
         shell: {
           type: 'string',
-          enum: [...VALID_SHELL_IDS],
-          description: 'Target shell (default: auto).',
+          enum: [...VALID_EXEC_SHELL_IDS],
+          description: 'Target shell or runtime (default: auto; python|node|python-repl|node-repl for code).',
         },
         workdir: { type: 'string', description: 'Working directory inside workspace.' },
         timeout_ms: { type: 'number', description: 'Foreground timeout (ms) before background promotion.' },
         run_in_background: { type: 'boolean', description: 'Start immediately as background job.' },
+        reset_repl: {
+          type: 'boolean',
+          description: 'Restart persistent python-repl/node-repl session before running.',
+        },
         env: {
           type: 'object',
           additionalProperties: { type: 'string' },
@@ -504,12 +523,14 @@ const READ_DOC_ALLOWED_KEYS = [
 const EXEC_ALLOWED_KEYS = [
   'description',
   'command',
+  'code',
   'commands',
   'script_path',
   'shell',
   'workdir',
   'timeout_ms',
   'run_in_background',
+  'reset_repl',
   'env',
 ] as const
 
@@ -745,7 +766,7 @@ function optionalEnum<T extends string>(
 function optionalShell(
   args: Record<string, unknown>,
   toolName: string,
-): { ok: true; value: ShellId | undefined } | { ok: false; failure: FailureInfo } {
+): { ok: true; value: ExecShellId | undefined } | { ok: false; failure: FailureInfo } {
   const res = optionalString(args, 'shell', toolName)
   if (!res.ok) return res
   if (res.value === undefined) return { ok: true, value: undefined }
@@ -754,12 +775,12 @@ function optionalShell(
       ok: false,
       failure: invalidArgFailure(
         toolName,
-        `Unsupported shell "${res.value}". Valid: ${VALID_SHELL_IDS.join(', ')}.`,
-        'Choose a supported shell id or omit "shell" for "auto".',
+        `Unsupported shell "${res.value}". Valid: ${VALID_EXEC_SHELL_IDS.join(', ')}.`,
+        'Choose a supported shell/runtime id or omit "shell" for "auto".',
       ),
     }
   }
-  return { ok: true, value: res.value as ShellId }
+  return { ok: true, value: res.value as ExecShellId }
 }
 
 async function handleOpsReadFiles(
@@ -1390,6 +1411,8 @@ async function handleOpsExec(
 
   const cmdRes = optionalString(args, 'command', toolName)
   if (!cmdRes.ok) return formatFailure(toolName, cmdRes.failure)
+  const codeRes = optionalString(args, 'code', toolName)
+  if (!codeRes.ok) return formatFailure(toolName, codeRes.failure)
   const scriptRes = optionalString(args, 'script_path', toolName)
   if (!scriptRes.ok) return formatFailure(toolName, scriptRes.failure)
 
@@ -1414,9 +1437,10 @@ async function handleOpsExec(
   }
 
   const hasCommand = cmdRes.value !== undefined && cmdRes.value.trim().length > 0
+  const hasCode = codeRes.value !== undefined && codeRes.value.trim().length > 0
   const hasScript = scriptRes.value !== undefined && scriptRes.value.trim().length > 0
   const hasCommands = commandsList !== undefined
-  const modeCount = Number(hasCommand) + Number(hasScript) + Number(hasCommands)
+  const modeCount = Number(hasCommand) + Number(hasCode) + Number(hasScript) + Number(hasCommands)
 
   if (modeCount !== 1) {
     return formatFailure(
@@ -1424,9 +1448,9 @@ async function handleOpsExec(
       invalidArgFailure(
         toolName,
         modeCount > 1
-          ? 'Parameters "command", "commands", and "script_path" are mutually exclusive.'
-          : 'One of "command", "commands", or "script_path" is required.',
-        'Specify exactly one of "command", "commands" (1–16 parallel commands), or "script_path".',
+          ? 'Parameters "command", "code", "commands", and "script_path" are mutually exclusive.'
+          : 'One of "command", "code", "commands", or "script_path" is required.',
+        'Specify exactly one of "command", "code", "commands" (1–16 parallel commands), or "script_path".',
       ),
     )
   }
@@ -1442,6 +1466,9 @@ async function handleOpsExec(
 
   const bgRes = optionalBoolean(args, 'run_in_background', toolName)
   if (!bgRes.ok) return formatFailure(toolName, bgRes.failure)
+
+  const resetReplRes = optionalBoolean(args, 'reset_repl', toolName)
+  if (!resetReplRes.ok) return formatFailure(toolName, resetReplRes.failure)
 
   let env: Record<string, string> | undefined
   if (args.env !== undefined) {
@@ -1540,11 +1567,13 @@ async function handleOpsExec(
   const req: ExecRequest = {
     description: descRes.value.trim(),
     ...(hasCommand ? { command: cmdRes.value } : {}),
+    ...(hasCode ? { code: codeRes.value } : {}),
     ...(hasScript ? { scriptPath: scriptRes.value } : {}),
     ...(shellRes.value !== undefined ? { shell: shellRes.value } : {}),
     ...(workdirRes.value !== undefined ? { workdir: workdirRes.value } : {}),
     ...(timeoutRes.value !== undefined ? { timeoutMs: timeoutRes.value } : {}),
     ...(bgRes.value !== undefined ? { runInBackground: bgRes.value } : {}),
+    ...(resetReplRes.value !== undefined ? { resetRepl: resetReplRes.value } : {}),
     ...(env !== undefined ? { env } : {}),
     mirrorToActivity: true,
   }
@@ -1661,7 +1690,7 @@ export interface McpClientInfo {
   version?: string
 }
 
-const MCP_VERSION_FOR_STATS = '1.1.3'
+const MCP_VERSION_FOR_STATS = '1.2.0'
 const STATS_QUOTA_FAST_TIMEOUT_MS = 2_500
 
 /**
