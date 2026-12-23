@@ -320,12 +320,12 @@ describe('Sidecar Server v0.3.0 E2E (sidecars/pulse/dist/server.mjs)', () => {
     }
   })
 
-  it('publishes daemon.json v1.2.0 and enforces X-Sidecar-Token auth (401/200)', async () => {
+  it('publishes daemon.json v1.2.1 and enforces X-Sidecar-Token auth (401/200)', async () => {
     assert.equal(typeof discovery.pid, 'number')
     assert.ok(discovery.port > 0)
     assert.equal(discovery.token, token)
     assert.equal(typeof discovery.startedAt, 'number')
-    assert.equal(discovery.version, '1.2.0')
+    assert.equal(discovery.version, '1.2.1')
 
     const unauth = await apiFetch('/api/state', { auth: false })
     assert.equal(unauth.status, 401)
@@ -351,7 +351,7 @@ describe('Sidecar Server v0.3.0 E2E (sidecars/pulse/dist/server.mjs)', () => {
     const health = await apiFetch('/healthz', { auth: false })
     assert.equal(health.status, 200)
     assert.equal(health.json.ok, true)
-    assert.equal(health.json.version, '1.2.0')
+    assert.equal(health.json.version, '1.2.1')
     assert.equal(health.json.workerAvailable, true)
 
     const preload = await apiFetch('/preload.js', { auth: false })
@@ -2033,7 +2033,7 @@ describe('Sidecar Server v0.3.0 E2E (sidecars/pulse/dist/server.mjs)', () => {
     const stateRes = await apiFetch('/api/state')
     assert.equal(stateRes.status, 200)
     assert.equal(stateRes.json.snapshotVersion, 1)
-    assert.equal(stateRes.json.daemonVersion, '1.2.0')
+    assert.equal(stateRes.json.daemonVersion, '1.2.1')
     assert.ok(stateRes.json.hostHealth && typeof stateRes.json.hostHealth.checkedAt === 'number')
     assert.ok(Array.isArray(stateRes.json.notices))
 

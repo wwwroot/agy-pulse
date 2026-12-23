@@ -93,3 +93,4 @@ From a terminal or swarm worker without MCP access:
 - **Workspace Jail**: Enforced in Node.js and Rust (`agy-pulse-worker`). Rejects path escapes, drive-less POSIX absolutes on Windows, and cross-drive relative paths with `effectState: "none"`.
 - **Credential Fence**: Enabled by default. Blocks `.ssh`, `.aws`, `.azure`, `.config/gcloud`, `.kube`, `.docker/config.json`, `.netrc`, `.git-credentials`, `.npmrc`, `.pypirc`, private keys, and `.env` secrets (allows `.env.example`, `.sample`, `.template`, `.dist`, `.schema`).
 - **Download Guard**: Opt-in in Settings. Blocks disk-writing CLI downloads and returns your configured replacement command template.
+- **Workspace Trust & Hook Review**: Antigravity disables repo-level hooks and MCP servers in Restricted Mode and pauses synced plugins with local hooks until approved. Trust the folder and approve Pulse's hooks if session snapshots or Tool Guard do not run.

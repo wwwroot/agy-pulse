@@ -217,6 +217,7 @@ export function resolveModelContextLimit(model: string): {
 }
 
 const EFFORT_LABELS: Record<string, string> = {
+  extra: 'Extra',
   xhigh: 'XHigh',
   high: 'High',
   medium: 'Medium',

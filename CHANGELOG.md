@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.2.1
+
+### Antigravity v2.43.0 compatibility
+- Added MCP tool `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) to all seven tools in `src/mcp/tools.ts`, so `pulse_read_files`, `pulse_search`, and `pulse_read_doc` qualify for automatic approval in Antigravity Auto mode.
+- Added `Gemini Helium` pricing support, aligned Settings cost-rate presets and display labels (`Gemini Neon`, `Gemini Helium`, `Gemini Carbon`, `Gemini Hydrogen`, `Claude Sonnet 5.5`, `Claude Opus 5.5`) with the current Antigravity catalog in `src/shared/pricing.ts`, and added the `Extra` thinking effort label in `src/server/context-window.ts`.
+- Switched light-mode toast background and border tokens in `src/client/terminal.module.css` to inherit host `--card` and `--border` variables for custom `/theme` palettes.
+- Documented Antigravity Workspace Trust (Restricted Mode) and synced local hook review behavior in `README.md` and `skills/agy-pulse/SKILL.md`.
+
+### CI & Release pipeline
+- Switched macOS worker release builds (`darwin-arm64` and `darwin-x64`) in `.github/workflows/release.yml` to cross-compile on `ubuntu-latest` with `cargo-zigbuild`, avoiding GitHub Actions macOS arm64 runner capacity timeouts.
+- Updated `.github/workflows/ci.yml` to run macOS verification on `macos-15-intel` as non-blocking (`continue-on-error: true`) while keeping Linux and Windows checks required.
+
 ## v1.2.0
 
 ### Direct inline runtimes & persistent REPLs

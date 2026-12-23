@@ -66,8 +66,8 @@
   --term-accent-soft: color-mix(in srgb, var(--term-accent) 13%, transparent);
   --term-accent-border: color-mix(in srgb, var(--term-accent) 45%, transparent);
   --term-ok: #15803d;
-  --term-toast-bg: #ffffff;
-  --term-toast-border: #cbd5e1;
+  --term-toast-bg: var(--card, #ffffff);
+  --term-toast-border: var(--border, #cbd5e1);
   --term-toast-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
   --term-ok-soft: color-mix(in srgb, var(--term-ok) 11%, transparent);
   --term-warn: #b45309;

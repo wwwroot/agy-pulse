@@ -21,18 +21,22 @@ jobs:
             target: x86_64-pc-windows-msvc
             bin_name: agy-pulse-worker.exe
             asset_name: agy-pulse-worker-win32-x64.exe
-          - os: macos-latest
+            use_zigbuild: false
+          - os: ubuntu-latest
             target: aarch64-apple-darwin
             bin_name: agy-pulse-worker
             asset_name: agy-pulse-worker-darwin-arm64
-          - os: macos-latest
+            use_zigbuild: true
+          - os: ubuntu-latest
             target: x86_64-apple-darwin
             bin_name: agy-pulse-worker
             asset_name: agy-pulse-worker-darwin-x64
+            use_zigbuild: true
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             bin_name: agy-pulse-worker
             asset_name: agy-pulse-worker-linux-x64
+            use_zigbuild: false
 
     runs-on: ${{ matrix.os }}
 
@@ -54,8 +58,23 @@ jobs:
             native/target
           key: ${{ runner.os }}-${{ matrix.target }}-cargo-${{ hashFiles('native/Cargo.lock', 'native/Cargo.toml') }}
 
+      - name: Setup Zig
+        if: matrix.use_zigbuild
+        uses: mlugg/setup-zig@v2
+
+      - name: Setup cargo-zigbuild
+        if: matrix.use_zigbuild
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild
+
       - name: Build agy-pulse-worker
+        if: "!matrix.use_zigbuild"
         run: cargo build --release --manifest-path native/Cargo.toml --target ${{ matrix.target }}
+
+      - name: Build agy-pulse-worker (cross-compile macOS)
+        if: matrix.use_zigbuild
+        run: cargo zigbuild --release --manifest-path native/Cargo.toml --target ${{ matrix.target }}
 
       - name: Stage release asset
         shell: bash

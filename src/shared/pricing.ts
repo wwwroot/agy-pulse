@@ -11,15 +11,12 @@ export interface ModelPricingPreset {
  * Defaults are always derived from `resolveModelPricing(preset.probeModel)` unless overridden.
  */
 export const MODEL_PRICING_PRESETS: readonly ModelPricingPreset[] = [
-  { key: 'gemini-4-neon', label: 'Gemini 4 Neon', probeModel: 'gemini-4-neon' },
-  { key: 'gemini-4-argon', label: 'Gemini 4 Argon', probeModel: 'gemini-4-argon' },
-  { key: 'gemini-4-carbon', label: 'Gemini 4 Carbon', probeModel: 'gemini-4-carbon' },
-  { key: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', probeModel: 'gemini-4-hydrogen' },
-  { key: 'gemini-3.8-flash', label: 'Gemini Flash', probeModel: 'gemini-3.8-flash' },
-  { key: 'gemini-3.1-pro', label: 'Gemini 3.1 Pro', probeModel: 'gemini-3.1-pro' },
-  { key: 'claude-sonnet', label: 'Claude Sonnet', probeModel: 'claude-sonnet-5' },
-  { key: 'claude-opus', label: 'Claude Opus', probeModel: 'claude-opus-5' },
-  { key: 'gpt-5', label: 'GPT-5 / Sol', probeModel: 'gpt-5' },
+  { key: 'gemini-4-neon', label: 'Gemini Neon', probeModel: 'gemini-4-neon' },
+  { key: 'gemini-4-helium', label: 'Gemini Helium', probeModel: 'gemini-helium' },
+  { key: 'gemini-4-carbon', label: 'Gemini Carbon', probeModel: 'gemini-4-carbon' },
+  { key: 'gemini-4-hydrogen', label: 'Gemini Hydrogen', probeModel: 'gemini-4-hydrogen' },
+  { key: 'claude-sonnet', label: 'Claude Sonnet 5.5', probeModel: 'claude-sonnet-5.5' },
+  { key: 'claude-opus', label: 'Claude Opus 5.5', probeModel: 'claude-opus-5.5' },
   { key: 'default', label: 'Default fallback', probeModel: '' },
 ] as const
 
@@ -33,10 +30,18 @@ export function resolvePricingKey(model?: string | null): string {
     .replace(/^models\//, '')
     .replace(/\s*\([^)]*\)\s*/g, '')
     .trim()
-  if (m.includes('gemini-4-neon') || m.includes('gemini 4 neon')) return 'gemini-4-neon'
-  if (m.includes('gemini-4-argon') || m.includes('gemini 4 argon')) return 'gemini-4-argon'
-  if (m.includes('gemini-4-carbon') || m.includes('gemini 4 carbon')) return 'gemini-4-carbon'
-  if (m.includes('gemini-4-hydrogen') || m.includes('gemini 4 hydrogen')) return 'gemini-4-hydrogen'
+  if (m.includes('gemini-4-neon') || m.includes('gemini 4 neon') || m.includes('gemini-neon') || m.includes('gemini neon')) return 'gemini-4-neon'
+  if (m.includes('gemini-4-argon') || m.includes('gemini 4 argon') || m.includes('gemini-argon') || m.includes('gemini argon')) return 'gemini-4-argon'
+  if (m.includes('gemini-4-carbon') || m.includes('gemini 4 carbon') || m.includes('gemini-carbon') || m.includes('gemini carbon')) return 'gemini-4-carbon'
+  if (m.includes('gemini-4-hydrogen') || m.includes('gemini 4 hydrogen') || m.includes('gemini-hydrogen') || m.includes('gemini hydrogen')) return 'gemini-4-hydrogen'
+  if (
+    m.includes('gemini-4-helium') ||
+    m.includes('gemini 4 helium') ||
+    m.includes('gemini-helium') ||
+    m.includes('gemini helium')
+  ) {
+    return 'gemini-4-helium'
+  }
   if (
     m.includes('gemini-3.8-flash') ||
     m.includes('gemini-3.7-flash') ||
@@ -189,38 +194,52 @@ function resolveBuiltinModelPricing(
     .trim()
 
   // Google Gemini 4 family
-  if (m.includes('gemini-4-neon') || m.includes('gemini 4 neon')) {
+  if (m.includes('gemini-4-neon') || m.includes('gemini 4 neon') || m.includes('gemini-neon') || m.includes('gemini neon')) {
     return {
-      label: 'Gemini 4 Neon',
+      label: 'Gemini Neon',
       inputPerMillion: 3.0,
       cacheReadPerMillion: 0.15,
       cacheWritePerMillion: 3.0,
       outputPerMillion: 15.0,
     }
   }
-  if (m.includes('gemini-4-argon') || m.includes('gemini 4 argon')) {
+  if (m.includes('gemini-4-argon') || m.includes('gemini 4 argon') || m.includes('gemini-argon') || m.includes('gemini argon')) {
     const standard = now >= DEC_1_2026_UTC
     return {
-      label: 'Gemini 4 Argon',
+      label: 'Gemini Argon',
       inputPerMillion: standard ? 4.0 : 2.0,
       cacheReadPerMillion: standard ? 0.2 : 0.1,
       cacheWritePerMillion: standard ? 4.0 : 2.0,
       outputPerMillion: standard ? 20.0 : 10.0,
     }
   }
-  if (m.includes('gemini-4-carbon') || m.includes('gemini 4 carbon')) {
+  if (m.includes('gemini-4-carbon') || m.includes('gemini 4 carbon') || m.includes('gemini-carbon') || m.includes('gemini carbon')) {
     const standard = now >= DEC_1_2026_UTC
     return {
-      label: 'Gemini 4 Carbon',
+      label: 'Gemini Carbon',
       inputPerMillion: standard ? 4.0 : 2.0,
       cacheReadPerMillion: standard ? 0.2 : 0.1,
       cacheWritePerMillion: standard ? 4.0 : 2.0,
       outputPerMillion: standard ? 20.0 : 10.0,
     }
   }
-  if (m.includes('gemini-4-hydrogen') || m.includes('gemini 4 hydrogen')) {
+  if (m.includes('gemini-4-hydrogen') || m.includes('gemini 4 hydrogen') || m.includes('gemini-hydrogen') || m.includes('gemini hydrogen')) {
     return {
-      label: 'Gemini 4 Hydrogen',
+      label: 'Gemini Hydrogen',
+      inputPerMillion: 1.5,
+      cacheReadPerMillion: 0.075,
+      cacheWritePerMillion: 1.5,
+      outputPerMillion: 7.5,
+    }
+  }
+  if (
+    m.includes('gemini-4-helium') ||
+    m.includes('gemini 4 helium') ||
+    m.includes('gemini-helium') ||
+    m.includes('gemini helium')
+  ) {
+    return {
+      label: 'Gemini Helium',
       inputPerMillion: 1.5,
       cacheReadPerMillion: 0.075,
       cacheWritePerMillion: 1.5,
@@ -305,7 +324,7 @@ function resolveBuiltinModelPricing(
   }
   if (m.includes('opus-5') || m.includes('opus 5')) {
     return {
-      label: 'Claude Opus 5',
+      label: 'Claude Opus 5.5',
       inputPerMillion: 4.0,
       cacheReadPerMillion: 0.2,
       cacheWritePerMillion: 5.0,
@@ -332,7 +351,7 @@ function resolveBuiltinModelPricing(
   }
   if (m.includes('sonnet-5') || m.includes('sonnet 5')) {
     return {
-      label: 'Claude Sonnet 5',
+      label: 'Claude Sonnet 5.5',
       inputPerMillion: 2.0,
       cacheReadPerMillion: 0.1,
       cacheWritePerMillion: 2.5,

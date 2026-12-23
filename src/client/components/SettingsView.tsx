@@ -789,7 +789,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span className={styles.summaryMetricLabel}>Daemon</span>
                   <span className={styles.runtimeValueRow}>
                     <span className={`${styles.runtimeMetricValue} ${styles.tabular}`}>
-                      v{daemonVersion || '1.2.0'}
+                      v{daemonVersion || '1.2.1'}
                     </span>
                     {updateInfo?.updateAvailable && updateInfo.latestVersion ? (
                       <a

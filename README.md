@@ -104,6 +104,7 @@ node ~/.gemini/config/plugins/agy-pulse/sidecars/pulse/dist/mcp-server.mjs --cli
 - Workspace jail: path validation runs in both Node.js and Rust. Cross-drive paths, drive-less POSIX paths on Windows, and symlink escapes fail with `effectState: "none"`.
 - Credential Fence (on by default): blocks reads, writes, git inspection, and shell commands targeting `.ssh`, `.aws`, `.azure`, `.config/gcloud`, `.kube`, `.docker/config.json`, `.netrc`, `.git-credentials`, `.npmrc`, `.pypirc`, private keys, service-account JSONs, and `.env` files, while allowing `.env.example`, `.env.sample`, `.env.template`, `.env.dist`, and `.env.schema`.
 - Download Guard (off by default): optional toggle in Settings that blocks disk-writing CLI downloads (`curl -o/-O/>`, `wget`, `Invoke-WebRequest -OutFile`).
+- Workspace Trust and synced hooks: Antigravity blocks local hooks and MCP servers in untrusted folders (Restricted Mode), and pauses newly synced plugins with local hooks until reviewed. If session snapshots or the Tool Guard do not run, trust the workspace folder and approve Pulse's hooks when prompted.
 
 ## Development
 

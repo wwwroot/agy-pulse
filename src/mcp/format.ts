@@ -1181,7 +1181,7 @@ export function formatStats(params: {
   const sessionScope = params.sessionScope ?? 'conversation'
   const sessions = params.sessions ?? []
   const daemonVersion = params.daemonVersion ?? sync.version
-  const mcpVersion = params.mcpVersion ?? sync.mcpVersion ?? '1.2.0'
+  const mcpVersion = params.mcpVersion ?? sync.mcpVersion ?? '1.2.1'
   const versionSkewWarning =
     sync.connected && daemonVersion && mcpVersion && daemonVersion !== mcpVersion
       ? `Version skew detected: daemon v${daemonVersion} vs MCP server v${mcpVersion}. Restart Antigravity or reload the plugin.`

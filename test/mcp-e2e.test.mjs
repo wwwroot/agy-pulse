@@ -287,14 +287,14 @@ describe('Stdio MCP Server v0.3.0 E2E (sidecars/pulse/dist/mcp-server.mjs)', () 
     if (workerBinDir) rmSync(workerBinDir, { recursive: true, force: true })
   })
 
-  it('handles initialize v1.2.0 and exposes exact 7 pulse_* tools with total schema <= 10.5 KB', async () => {
+  it('handles initialize v1.2.1 and exposes exact 7 pulse_* tools with annotations', async () => {
     const init = await mcpClient.request('initialize', {
       protocolVersion: '2024-11-05',
       capabilities: {},
-      clientInfo: { name: 'agy-ops-verifier', version: '1.2.0' },
+      clientInfo: { name: 'agy-ops-verifier', version: '1.2.1' },
     })
     assert.equal(init.serverInfo.name, 'agy-pulse')
-    assert.equal(init.serverInfo.version, '1.2.0')
+    assert.equal(init.serverInfo.version, '1.2.1')
     assert.ok(init.capabilities.tools)
     mcpClient.notify('notifications/initialized')
 
@@ -310,10 +310,22 @@ describe('Stdio MCP Server v0.3.0 E2E (sidecars/pulse/dist/mcp-server.mjs)', () 
       'pulse_search',
     ])
 
+    const byName = new Map(listed.tools.map((t) => [t.name, t]))
+    for (const ro of ['pulse_read_files', 'pulse_search', 'pulse_read_doc']) {
+      assert.equal(byName.get(ro)?.annotations?.readOnlyHint, true)
+      assert.equal(byName.get(ro)?.annotations?.destructiveHint, false)
+    }
+    assert.equal(byName.get('pulse_result')?.annotations?.readOnlyHint, false)
+    assert.equal(byName.get('pulse_result')?.annotations?.destructiveHint, false)
+    for (const rw of ['pulse_mutate', 'pulse_exec', 'pulse_job']) {
+      assert.equal(byName.get(rw)?.annotations?.readOnlyHint, false)
+      assert.equal(byName.get(rw)?.annotations?.destructiveHint, true)
+    }
+
     const totalSchemaBytes = Buffer.byteLength(JSON.stringify(listed.tools), 'utf8')
     assert.ok(
-      totalSchemaBytes <= 10_752,
-      `Expected total tool schema <= 10.5 KB (10,752 bytes), got ${totalSchemaBytes}`,
+      totalSchemaBytes <= 11_520,
+      `Expected total tool schema <= 11.25 KB (11,520 bytes), got ${totalSchemaBytes}`,
     )
   })
 
@@ -808,8 +820,8 @@ describe('Stdio MCP Server v0.3.0 E2E (sidecars/pulse/dist/mcp-server.mjs)', () 
     const statsRes = await mcpClient.callTool('pulse_result', { action: 'stats' })
     assert.equal(statsRes.isError, undefined)
     const sc = statsRes.structuredContent
-    assert.equal(sc.daemonVersion, '1.2.0')
-    assert.equal(sc.mcpVersion, '1.2.0')
+    assert.equal(sc.daemonVersion, '1.2.1')
+    assert.equal(sc.mcpVersion, '1.2.1')
     assert.ok(sc.hostHealth && Array.isArray(sc.hostHealth.entries))
     assert.ok('contextWindow' in sc)
     if (sc.contextWindow?.available) {

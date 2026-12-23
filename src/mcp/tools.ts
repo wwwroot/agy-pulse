@@ -212,6 +212,12 @@ export const TOOL_DEFINITIONS: Tool[] = [
         },
       },
     },
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
   },
   {
     name: 'pulse_search',
@@ -275,6 +281,12 @@ export const TOOL_DEFINITIONS: Tool[] = [
         },
         max_hunk_lines: { type: 'number', description: 'Max diff lines per file (git_diff).' },
       },
+    },
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
     },
   },
   {
@@ -340,6 +352,12 @@ export const TOOL_DEFINITIONS: Tool[] = [
         },
       },
     },
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
   },
   {
     name: 'pulse_read_doc',
@@ -365,6 +383,12 @@ export const TOOL_DEFINITIONS: Tool[] = [
         offset: { type: 'number', description: '1-based start row, paragraph, or page.' },
         limit: { type: 'number', description: 'Max rows, paragraphs, or pages to return.' },
       },
+    },
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
     },
   },
   {
@@ -413,6 +437,12 @@ export const TOOL_DEFINITIONS: Tool[] = [
         },
       },
     },
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
   },
   {
     name: 'pulse_job',
@@ -436,6 +466,12 @@ export const TOOL_DEFINITIONS: Tool[] = [
         max_bytes: { type: 'number', description: 'Max inline bytes per stream (output).' },
         input: { type: 'string', description: 'Text to send to stdin (input; include \\n).' },
       },
+    },
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
     },
   },
   {
@@ -464,6 +500,12 @@ export const TOOL_DEFINITIONS: Tool[] = [
           description: 'Stream to inspect (page, default: combined).',
         },
       },
+    },
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
     },
   },
 ]
@@ -1690,7 +1732,7 @@ export interface McpClientInfo {
   version?: string
 }
 
-const MCP_VERSION_FOR_STATS = '1.2.0'
+const MCP_VERSION_FOR_STATS = '1.2.1'
 const STATS_QUOTA_FAST_TIMEOUT_MS = 2_500
 
 /**
