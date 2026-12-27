@@ -3,11 +3,15 @@ import path from 'node:path'
 import { resolveDataDir } from '../shared/paths.ts'
 import {
   DEFAULT_TERMINAL_CONFIG,
+  DEFAULT_TURN_STATS_BAR_CONFIG,
   type CostPricingOverrides,
   type GoogleAiPlanId,
   type ModelPricingOverride,
   type ShellId,
   type TerminalConfig,
+  type TurnStatsBarConfig,
+  type TurnStatsBarFigure,
+  type TurnStatsBarStyle,
 } from '../shared/types.ts'
 
 const VALID_GOOGLE_AI_PLANS = new Set<GoogleAiPlanId>([
@@ -91,6 +95,64 @@ function asCostPricingOverrides(
     count++
   }
   return out
+}
+
+const VALID_TURN_STATS_BAR_STYLES = new Set<TurnStatsBarStyle>([
+  'unified-dock',
+  'soft-surface',
+  'segmented-chips',
+  'plain-footer',
+])
+
+const VALID_TURN_STATS_BAR_FIGURES = new Set<TurnStatsBarFigure>([
+  'cost',
+  'totalTokens',
+  'outputTokens',
+  'tokensSaved',
+  'cacheHit',
+  'worked',
+  'contextPct',
+  'steps',
+])
+
+function asTurnStatsBarConfig(
+  value: unknown,
+  fallback: TurnStatsBarConfig = DEFAULT_TURN_STATS_BAR_CONFIG,
+): TurnStatsBarConfig {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return {
+      ...fallback,
+      figures: [...fallback.figures],
+      clickToOpen: Boolean(fallback.clickToOpen),
+    }
+  }
+  const obj = value as Record<string, unknown>
+  const enabled = typeof obj.enabled === 'boolean' ? obj.enabled : fallback.enabled
+  const clickToOpen =
+    typeof obj.clickToOpen === 'boolean' ? obj.clickToOpen : Boolean(fallback.clickToOpen)
+  const style: TurnStatsBarStyle =
+    typeof obj.style === 'string' && VALID_TURN_STATS_BAR_STYLES.has(obj.style as TurnStatsBarStyle)
+      ? (obj.style as TurnStatsBarStyle)
+      : fallback.style
+  let figures: TurnStatsBarFigure[] = [...fallback.figures]
+  if (Array.isArray(obj.figures)) {
+    const seen = new Set<TurnStatsBarFigure>()
+    const next: TurnStatsBarFigure[] = []
+    for (const item of obj.figures) {
+      if (
+        typeof item === 'string' &&
+        VALID_TURN_STATS_BAR_FIGURES.has(item as TurnStatsBarFigure) &&
+        !seen.has(item as TurnStatsBarFigure)
+      ) {
+        seen.add(item as TurnStatsBarFigure)
+        next.push(item as TurnStatsBarFigure)
+      }
+    }
+    if (next.length > 0) {
+      figures = next
+    }
+  }
+  return { enabled, style, figures, clickToOpen }
 }
 
 function asGoogleAiPlan(value: unknown, fallback: GoogleAiPlanId): GoogleAiPlanId {
@@ -196,6 +258,10 @@ export function normalizeTerminalConfig(
       input.costPricingOverrides !== undefined
         ? asCostPricingOverrides(input.costPricingOverrides, base.costPricingOverrides)
         : { ...base.costPricingOverrides },
+    turnStatsBar:
+      input.turnStatsBar !== undefined
+        ? asTurnStatsBarConfig(input.turnStatsBar, base.turnStatsBar)
+        : { ...base.turnStatsBar, figures: [...base.turnStatsBar.figures] },
     checkForUpdates: asBool(input.checkForUpdates, base.checkForUpdates),
   }
 }
@@ -307,6 +373,60 @@ export function validateConfigPatch(patch: unknown): ConfigValidationError[] {
   for (const key of boolFields) {
     if (key in obj && typeof obj[key] !== 'boolean') {
       errors.push({ field: key, message: `${key} must be a boolean.` })
+    }
+  }
+
+  if ('turnStatsBar' in obj) {
+    const raw = obj.turnStatsBar
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      errors.push({
+        field: 'turnStatsBar',
+        message: 'turnStatsBar must be an object.',
+      })
+    } else {
+      const rec = raw as Record<string, unknown>
+      if ('enabled' in rec && typeof rec.enabled !== 'boolean') {
+        errors.push({
+          field: 'turnStatsBar.enabled',
+          message: 'turnStatsBar.enabled must be a boolean.',
+        })
+      }
+      if ('clickToOpen' in rec && typeof rec.clickToOpen !== 'boolean') {
+        errors.push({
+          field: 'turnStatsBar.clickToOpen',
+          message: 'turnStatsBar.clickToOpen must be a boolean.',
+        })
+      }
+      if (
+        'style' in rec &&
+        (typeof rec.style !== 'string' ||
+          !VALID_TURN_STATS_BAR_STYLES.has(rec.style as TurnStatsBarStyle))
+      ) {
+        errors.push({
+          field: 'turnStatsBar.style',
+          message: `Invalid turnStatsBar.style "${String(rec.style)}". Must be one of: ${[...VALID_TURN_STATS_BAR_STYLES].join(', ')}.`,
+        })
+      }
+      if ('figures' in rec) {
+        if (!Array.isArray(rec.figures) || rec.figures.length === 0) {
+          errors.push({
+            field: 'turnStatsBar.figures',
+            message: 'turnStatsBar.figures must be a non-empty array.',
+          })
+        } else {
+          for (const item of rec.figures) {
+            if (
+              typeof item !== 'string' ||
+              !VALID_TURN_STATS_BAR_FIGURES.has(item as TurnStatsBarFigure)
+            ) {
+              errors.push({
+                field: 'turnStatsBar.figures',
+                message: `Invalid turnStatsBar figure "${String(item)}".`,
+              })
+            }
+          }
+        }
+      }
     }
   }
 

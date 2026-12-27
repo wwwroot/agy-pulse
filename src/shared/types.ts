@@ -52,6 +52,36 @@ export interface ModelPricingOverride {
 
 export type CostPricingOverrides = Record<string, ModelPricingOverride>
 
+export type TurnStatsBarStyle =
+  | 'unified-dock'
+  | 'soft-surface'
+  | 'segmented-chips'
+  | 'plain-footer'
+
+export type TurnStatsBarFigure =
+  | 'cost'
+  | 'totalTokens'
+  | 'outputTokens'
+  | 'tokensSaved'
+  | 'cacheHit'
+  | 'worked'
+  | 'contextPct'
+  | 'steps'
+
+export interface TurnStatsBarConfig {
+  enabled: boolean
+  style: TurnStatsBarStyle
+  figures: TurnStatsBarFigure[]
+  clickToOpen?: boolean
+}
+
+export const DEFAULT_TURN_STATS_BAR_CONFIG: TurnStatsBarConfig = {
+  enabled: true,
+  style: 'unified-dock',
+  figures: ['cost', 'totalTokens', 'outputTokens', 'tokensSaved', 'cacheHit', 'worked'],
+  clickToOpen: false,
+}
+
 export interface TerminalConfig {
   defaultShell: ShellId
   defaultTimeoutMs: number
@@ -70,6 +100,7 @@ export interface TerminalConfig {
   sessionMaxCount: number
   googleAiPlan: GoogleAiPlanId
   costPricingOverrides: CostPricingOverrides
+  turnStatsBar: TurnStatsBarConfig
   checkForUpdates: boolean
 }
 
@@ -93,6 +124,10 @@ export const DEFAULT_TERMINAL_CONFIG: TerminalConfig = {
   sessionMaxCount: 30,
   googleAiPlan: 'pro',
   costPricingOverrides: {},
+  turnStatsBar: {
+    ...DEFAULT_TURN_STATS_BAR_CONFIG,
+    figures: [...DEFAULT_TURN_STATS_BAR_CONFIG.figures],
+  },
   checkForUpdates: true,
 }
 

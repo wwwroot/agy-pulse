@@ -71,7 +71,8 @@ The sidecar panel (`sidecar://agy-pulse/pulse/`) updates live across four tabs:
 - Usage: switches between This chat and This project. Displays the live Context Window fill orb with per-model limits (`Instructions`, `Chat`, `Free`), recent per-reply Turn usage, Gemini and Claude/GPT quota bars, and a Tokens saved breakdown.
 - Turns: per-reply analytics chart (`Total`, `Output`, `Cost`) with expandable chat replies grouped alongside their internal agent steps, duration, and tokens saved.
 - Activity: running background jobs, filterable tool history (`All`, `Running`, `Errors`, `Read`, `Search`, `Mutate`, `Exec`, `Spilled`), mini-terminal command output, unified diff previews for edits, stdin forwarding, and inline spill paging.
-- Settings: default shell, Google AI subscription plan (`Plus`, `Pro`, `Ultra 5x`, `Ultra 20x`, or hidden), safety toggles, two-step confirmation for restoring default settings, and collapsible sections for limits and per-model cost rates.
+- Settings: Antigravity-native sidebar layout (`General`, `Appearance`, `Safety`, `Runtime`, `About`) with automatic saving, responsive icon-rail collapse, **Turn statistics bar** customization (4 styles, selectable per-turn figures including `Tokens saved`, live session preview, and optional click-to-open Pulse link), safety guards, execution limits, custom model cost rates, and update/reset controls.
+- Turn statistics bar: renders a compact, zero-token per-turn telemetry strip below each final AI reply via `PostInvocation` (`metadata.user_markdown`) without entering the model's context window.
 
 ## MCP tools
 

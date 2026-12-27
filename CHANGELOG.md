@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.2.2
+
+### Turn statistics bar
+- Added a zero-token per-turn statistics bar rendered below each final AI reply via the `PostInvocation` hook (`metadata.user_markdown` with an empty `systemMessage`), keeping model context and prompt cache completely untouched.
+- Added four minimalist display styles (`Unified dock`, `Soft surface`, `Segmented chips`, `Plain footer`) that inherit Antigravity's active theme tokens (`--foreground`, neutral borders/surfaces) and color-code cache-hit rates using Pulse's sidecar thresholds.
+- Added configurable **Shown figures** (`Turn cost`, `Total tokens`, `Output tokens`, `Tokens saved`, `Cache-hit rate`, `Worked time`, `Context window`, `Model steps`) matching the **Turn usage** card 1:1, plus an optional **Click bar to open Pulse** toggle (`sidecar://agy-pulse/pulse/`).
+
+### Sidecar Settings redesign
+- Redesigned the Pulse **Settings** tab to match Antigravity's native layout with a flush-left responsive sidebar (`General`, `Appearance`, `Safety`, `Runtime`, `About`) that automatically collapses into an icon-only rail on narrow side panels.
+- Switched Settings groups to border-only transparent cards inheriting Antigravity host CSS variables (`--background`, `--sidebar`, `--border`, `--primary`), with live session data previews in **Appearance**.
+- Replaced the manual Save/Discard toolbar with full auto-save (immediate for toggles/selections, debounced with validation for numeric inputs) and moved **Reset to defaults** alongside version and update controls in **About**.
+
 ## v1.2.1
 
 ### Antigravity v2.43.0 compatibility

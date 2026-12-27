@@ -1,9 +1,30 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { fileUriToFsPath, resolveDataDir } from '../shared/paths.ts'
-import type { ActiveSessionBinding } from '../shared/types.ts'
+import { formatUsd } from '../shared/pricing.ts'
+import {
+  DEFAULT_TURN_STATS_BAR_CONFIG,
+  type ActiveSessionBinding,
+  type CostPricingOverrides,
+  type TurnStatsBarConfig,
+  type TurnStatsBarFigure,
+  type TurnStatsBarStyle,
+} from '../shared/types.ts'
+import { resolveTranscriptFilePath, readConversationContextUsage } from '../server/context-window.ts'
 import { buildWorkspaceSnapshot } from './snapshot.ts'
 
 const TARGET_MCP_SERVER = 'agy-pulse_pulse'
@@ -809,6 +830,378 @@ function evaluateBuiltinToolGuard(
   )
 }
 
+function formatCompactTokens(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '0'
+  if (value < 1_000) return Math.round(value).toLocaleString('en-US')
+  if (value < 10_000) return `${(value / 1_000).toFixed(2)}K`
+  if (value < 1_000_000) return `${(value / 1_000).toFixed(1)}K`
+  return `${(value / 1_000_000).toFixed(2)}M`
+}
+
+const TURN_STATS_BAR_STYLES = new Set<TurnStatsBarStyle>([
+  'unified-dock',
+  'soft-surface',
+  'segmented-chips',
+  'plain-footer',
+])
+
+const TURN_STATS_BAR_FIGURE_ORDER: TurnStatsBarFigure[] = [
+  'cost',
+  'totalTokens',
+  'outputTokens',
+  'tokensSaved',
+  'cacheHit',
+  'worked',
+  'contextPct',
+  'steps',
+]
+
+function sanitizeSessionFileId(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed.toLowerCase() === 'all') return 'default'
+  const cleaned = trimmed.replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^\.+/, '').slice(0, 96)
+  if (!cleaned || cleaned.toLowerCase() === 'all') return 'default'
+  return cleaned
+}
+
+function readTurnSavedTokensFromDisk(
+  dataDir: string,
+  conversationId: string,
+  startedAt: number,
+  endedAt: number,
+): number {
+  if (!conversationId || startedAt <= 0) return 0
+  try {
+    const filePath = path.join(dataDir, 'sessions', `${sanitizeSessionFileId(conversationId)}.json`)
+    if (!existsSync(filePath)) return 0
+    const parsed = JSON.parse(readFileSync(filePath, 'utf-8')) as {
+      activities?: Array<{ startedAt?: number; savedBytes?: number }>
+    }
+    const activities = parsed?.activities
+    if (!Array.isArray(activities) || activities.length === 0) return 0
+    const start = startedAt - 1_500
+    const end = (endedAt > 0 ? endedAt : startedAt) + 3_000
+    let savedBytes = 0
+    for (const act of activities) {
+      if (typeof act?.savedBytes !== 'number' || act.savedBytes <= 0) continue
+      if (typeof act?.startedAt === 'number' && act.startedAt >= start && act.startedAt <= end) {
+        savedBytes += act.savedBytes
+      }
+    }
+    return Math.round(savedBytes / 4)
+  } catch {
+    return 0
+  }
+}
+
+function readHookConfig(dataDir: string): {
+  costPricingOverrides: CostPricingOverrides | null
+  turnStatsBar: TurnStatsBarConfig
+} {
+  const fallbackBar: TurnStatsBarConfig = {
+    ...DEFAULT_TURN_STATS_BAR_CONFIG,
+    figures: [...DEFAULT_TURN_STATS_BAR_CONFIG.figures],
+  }
+  try {
+    const configPath = path.join(dataDir, 'config.json')
+    if (!existsSync(configPath)) {
+      return { costPricingOverrides: null, turnStatsBar: fallbackBar }
+    }
+    const parsed = JSON.parse(readFileSync(configPath, 'utf-8')) as Record<string, unknown>
+    const rawOverrides = parsed?.costPricingOverrides
+    const costPricingOverrides =
+      rawOverrides && typeof rawOverrides === 'object' && !Array.isArray(rawOverrides)
+        ? (rawOverrides as CostPricingOverrides)
+        : null
+
+    let turnStatsBar = fallbackBar
+    const rawBar = parsed?.turnStatsBar
+    if (rawBar && typeof rawBar === 'object' && !Array.isArray(rawBar)) {
+      const rec = rawBar as Record<string, unknown>
+      const enabled = typeof rec.enabled === 'boolean' ? rec.enabled : fallbackBar.enabled
+      const clickToOpen =
+        typeof rec.clickToOpen === 'boolean' ? rec.clickToOpen : Boolean(fallbackBar.clickToOpen)
+      const style: TurnStatsBarStyle =
+        typeof rec.style === 'string' && TURN_STATS_BAR_STYLES.has(rec.style as TurnStatsBarStyle)
+          ? (rec.style as TurnStatsBarStyle)
+          : fallbackBar.style
+      let figures = fallbackBar.figures
+      if (Array.isArray(rec.figures)) {
+        const allowed = new Set<TurnStatsBarFigure>(TURN_STATS_BAR_FIGURE_ORDER)
+        const next = rec.figures.filter(
+          (f): f is TurnStatsBarFigure => typeof f === 'string' && allowed.has(f as TurnStatsBarFigure),
+        )
+        if (next.length > 0) figures = next
+      }
+      turnStatsBar = { enabled, style, figures, clickToOpen }
+    }
+
+    return { costPricingOverrides, turnStatsBar }
+  } catch {
+    return { costPricingOverrides: null, turnStatsBar: fallbackBar }
+  }
+}
+
+function formatPct(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '0%'
+  const rounded = Math.round(value * 10) / 10
+  return Number.isInteger(rounded) ? `${rounded}%` : `${rounded.toFixed(1)}%`
+}
+
+function getCacheHitColor(pct: number): string {
+  if (!Number.isFinite(pct) || pct < 20) return '#ef4444'
+  if (pct < 50) return '#f27327'
+  if (pct < 80) return '#f59e0b'
+  return '#22c55e'
+}
+
+function isLatestPlannerStepFinalReply(filePath: string | null): boolean {
+  if (!filePath || !existsSync(filePath)) return true
+  try {
+    const size = statSync(filePath).size
+    if (size <= 0) return true
+    const tailBytes = Math.min(size, 262_144)
+    const buf = Buffer.allocUnsafe(tailBytes)
+    const fd = openSync(filePath, 'r')
+    try {
+      readSync(fd, buf, 0, tailBytes, size - tailBytes)
+    } finally {
+      closeSync(fd)
+    }
+    const lines = buf.toString('utf-8').split(/\r?\n/)
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i].trim()
+      if (!line || !line.includes('"PLANNER_RESPONSE"')) continue
+      try {
+        const entry = JSON.parse(line) as Record<string, unknown>
+        if (entry.type !== 'PLANNER_RESPONSE') continue
+        return !(Array.isArray(entry.tool_calls) && entry.tool_calls.length > 0)
+      } catch {
+        continue
+      }
+    }
+  } catch {
+    return true
+  }
+  return true
+}
+
+function renderStatusStripHtml(
+  metrics: {
+    costLabel?: string
+    totalTokensLabel: string
+    outputTokensLabel: string
+    tokensSavedLabel?: string
+    cacheHitPct: number
+    workedLabel?: string
+    contextPctLabel?: string
+    stepsLabel?: string
+  },
+  config: TurnStatsBarConfig,
+): string | null {
+  const active = new Set<TurnStatsBarFigure>(config.figures)
+  const cacheColor = getCacheHitColor(metrics.cacheHitPct)
+  const cacheTintBg =
+    cacheColor === '#22c55e'
+      ? 'rgba(34,197,94,0.10)'
+      : cacheColor === '#f59e0b'
+        ? 'rgba(245,158,11,0.10)'
+        : cacheColor === '#f27327'
+          ? 'rgba(242,115,39,0.10)'
+          : 'rgba(239,68,68,0.12)'
+  const cacheTintBorder =
+    cacheColor === '#22c55e'
+      ? 'rgba(34,197,94,0.28)'
+      : cacheColor === '#f59e0b'
+        ? 'rgba(245,158,11,0.28)'
+        : cacheColor === '#f27327'
+          ? 'rgba(242,115,39,0.28)'
+          : 'rgba(239,68,68,0.32)'
+
+  const chipStyle =
+    'display:inline-block;border:1px solid rgba(128,128,128,0.18);background:rgba(128,128,128,0.06);padding:1px 7px;border-radius:5px;opacity:0.7'
+  const isChips = config.style === 'segmented-chips'
+
+  const items: string[] = []
+  for (const fig of TURN_STATS_BAR_FIGURE_ORDER) {
+    if (!active.has(fig)) continue
+    if (fig === 'cost' && metrics.costLabel) {
+      items.push(
+        isChips
+          ? `<span style="${chipStyle}">${metrics.costLabel}</span>`
+          : `<span style="opacity:0.65">${metrics.costLabel}</span>`,
+      )
+    } else if (fig === 'totalTokens') {
+      items.push(
+        isChips
+          ? `<span style="${chipStyle}">${metrics.totalTokensLabel} tok</span>`
+          : `<span style="opacity:0.65">${metrics.totalTokensLabel} tok</span>`,
+      )
+    } else if (fig === 'outputTokens') {
+      items.push(
+        isChips
+          ? `<span style="${chipStyle}">${metrics.outputTokensLabel} out</span>`
+          : `<span style="opacity:0.65">${metrics.outputTokensLabel} out</span>`,
+      )
+    } else if (fig === 'tokensSaved' && metrics.tokensSavedLabel) {
+      items.push(
+        isChips
+          ? `<span style="${chipStyle}">${metrics.tokensSavedLabel}</span>`
+          : `<span style="opacity:0.65">${metrics.tokensSavedLabel}</span>`,
+      )
+    } else if (fig === 'cacheHit') {
+      const cacheText = formatPct(metrics.cacheHitPct)
+      items.push(
+        isChips
+          ? `<span style="display:inline-block;color:${cacheColor};background:${cacheTintBg};border:1px solid ${cacheTintBorder};padding:1px 7px;border-radius:5px;opacity:0.92">${cacheText}</span>`
+          : `<span style="color:${cacheColor};opacity:0.9">${cacheText}</span>`,
+      )
+    } else if (fig === 'worked' && metrics.workedLabel) {
+      items.push(
+        isChips
+          ? `<span style="${chipStyle}">${metrics.workedLabel}</span>`
+          : `<span style="opacity:0.65">${metrics.workedLabel}</span>`,
+      )
+    } else if (fig === 'contextPct' && metrics.contextPctLabel) {
+      items.push(
+        isChips
+          ? `<span style="${chipStyle}">${metrics.contextPctLabel}</span>`
+          : `<span style="opacity:0.65">${metrics.contextPctLabel}</span>`,
+      )
+    } else if (fig === 'steps' && metrics.stepsLabel) {
+      items.push(
+        isChips
+          ? `<span style="${chipStyle}">${metrics.stepsLabel}</span>`
+          : `<span style="opacity:0.65">${metrics.stepsLabel}</span>`,
+      )
+    }
+  }
+
+  if (items.length === 0) return null
+
+  const dotSep = ' &nbsp;<span style="opacity:0.3">·</span>&nbsp; '
+  let body: string
+  if (config.style === 'soft-surface') {
+    body = `<span style="display:inline-block;background:rgba(128,128,128,0.1);padding:2px 9px;border-radius:6px">${items.join(dotSep)}</span>`
+  } else if (config.style === 'segmented-chips') {
+    body = items.join(' &nbsp;')
+  } else if (config.style === 'plain-footer') {
+    body = items.join(dotSep)
+  } else {
+    body = `<span style="display:inline-block;border:1px solid rgba(128,128,128,0.2);background:rgba(128,128,128,0.06);padding:2px 9px;border-radius:6px">${items.join(dotSep)}</span>`
+  }
+
+  if (config.clickToOpen) {
+    return `<a href="sidecar://agy-pulse/pulse/" style="text-decoration:none"><span style="display:inline-block;margin-left:5px;color:var(--foreground,#d4d4d8)">${body}</span></a>`
+  }
+
+  return body
+}
+
+function formatWorkedDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return ''
+  if (ms < 1_000) return '<1s'
+  const totalSec = Math.round(ms / 1_000)
+  if (totalSec < 60) return `${totalSec}s`
+  const min = Math.floor(totalSec / 60)
+  const sec = totalSec % 60
+  if (min < 60) return sec > 0 ? `${min}m ${sec}s` : `${min}m`
+  const hr = Math.floor(min / 60)
+  const remMin = min % 60
+  return remMin > 0 ? `${hr}h ${remMin}m` : `${hr}h`
+}
+
+function buildPostInvocationStatusStrip(
+  conversationId: string,
+  dataDir: string,
+  transcriptPath?: string,
+): string | null {
+  if (!conversationId) return null
+  const { costPricingOverrides, turnStatsBar } = readHookConfig(dataDir)
+  if (!turnStatsBar.enabled) return null
+
+  const resolvedTranscript = resolveTranscriptFilePath(
+    conversationId,
+    dataDir,
+    transcriptPath || undefined,
+  )
+  if (!isLatestPlannerStepFinalReply(resolvedTranscript)) {
+    return null
+  }
+  const usage = readConversationContextUsage(
+    conversationId,
+    dataDir,
+    resolvedTranscript || undefined,
+    costPricingOverrides,
+  )
+  if (!usage || !usage.available) return null
+
+  const chatTurns = usage.chatTurns
+  const latestTurn = chatTurns && chatTurns.length > 0 ? chatTurns[chatTurns.length - 1] : null
+  const latestPoint = usage.timeline.length > 0 ? usage.timeline[usage.timeline.length - 1] : null
+
+  if (!latestTurn && !latestPoint) return null
+
+  const contextPctLabel =
+    usage.usagePct !== null && Number.isFinite(usage.usagePct)
+      ? `${formatPct(usage.usagePct)} ctx`
+      : undefined
+
+  if (latestTurn) {
+    const worked =
+      latestTurn.startedAt > 0 && latestTurn.endedAt > latestTurn.startedAt
+        ? formatWorkedDuration(latestTurn.endedAt - latestTurn.startedAt)
+        : ''
+    const stepsLabel =
+      latestTurn.stepCount === 1 ? '1 step' : `${latestTurn.stepCount} steps`
+    const savedTokens = readTurnSavedTokensFromDisk(
+      dataDir,
+      conversationId,
+      latestTurn.startedAt,
+      latestTurn.endedAt,
+    )
+    const tokensSavedLabel =
+      savedTokens > 0 ? `~${formatCompactTokens(savedTokens)} saved` : undefined
+    return renderStatusStripHtml(
+      {
+        costLabel: formatUsd(latestTurn.totalUsd),
+        totalTokensLabel: formatCompactTokens(latestTurn.totalTokens),
+        outputTokensLabel: formatCompactTokens(latestTurn.outputTokens),
+        tokensSavedLabel,
+        cacheHitPct: latestTurn.cacheHitPct,
+        workedLabel: worked || undefined,
+        contextPctLabel,
+        stepsLabel,
+      },
+      turnStatsBar,
+    )
+  }
+
+  if (latestPoint) {
+    const stepInputTokens =
+      (latestPoint.uncachedInputTokens ?? 0) +
+      latestPoint.cacheReadTokens +
+      (latestPoint.cacheCreationInputTokens ?? 0)
+    const stepTotalTokens = stepInputTokens + latestPoint.outputTokens
+    const stepCachePct =
+      stepInputTokens > 0 ? (latestPoint.cacheReadTokens / stepInputTokens) * 100 : 0
+    return renderStatusStripHtml(
+      {
+        costLabel:
+          typeof latestPoint.turnUsd === 'number' ? formatUsd(latestPoint.turnUsd) : undefined,
+        totalTokensLabel: formatCompactTokens(stepTotalTokens),
+        outputTokensLabel: formatCompactTokens(latestPoint.outputTokens),
+        cacheHitPct: stepCachePct,
+        contextPctLabel,
+        stepsLabel: '1 step',
+      },
+      turnStatsBar,
+    )
+  }
+
+  return null
+}
+
 async function main(): Promise<void> {
   const pretoolModeHint = process.env.AGY_PULSE_HOOK_MODE === 'pretool-guard'
   const failOpenFallback = pretoolModeHint ? '{"decision":"allow"}\n' : '{}\n'
@@ -845,6 +1238,7 @@ async function main(): Promise<void> {
   const isPreToolUse = hookEventName === 'PreToolUse' || (pretoolModeHint && !hookEventName)
   const isSessionStart = hookEventName === 'SessionStart'
   const isPreInvocation = hookEventName === 'PreInvocation'
+  const isPostInvocation = hookEventName === 'PostInvocation'
 
   const workspacePaths = extractWorkspacePaths(parsed)
   const rawConversationId =
@@ -977,6 +1371,29 @@ async function main(): Promise<void> {
       }
     } catch {
       // Fail-open: return empty JSON if snapshot generation fails.
+    }
+  }
+
+  if (isPostInvocation) {
+    try {
+      const strip = buildPostInvocationStatusStrip(rawConversationId, dataDir, transcriptPath)
+      if (strip) {
+        const response = {
+          injectSteps: [
+            {
+              systemMessage: {
+                systemMessage: '',
+                metadata: {
+                  user_markdown: strip,
+                },
+              },
+            },
+          ],
+        }
+        writeAndExit(`${JSON.stringify(response)}\n`)
+        return
+      }
+    } catch {
     }
   }
 

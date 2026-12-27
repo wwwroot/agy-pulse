@@ -113,7 +113,7 @@ export const App: React.FC = () => {
 
   const [activeWorkspaceRoot, setActiveWorkspaceRoot] = useState('')
   const [platform, setPlatform] = useState('')
-  const [daemonVersion, setDaemonVersion] = useState('1.2.1')
+  const [daemonVersion, setDaemonVersion] = useState('1.2.2')
   const [workerAvailable, setWorkerAvailable] = useState(true)
   const [workerPath, setWorkerPath] = useState<string | undefined>(undefined)
   const [config, setConfig] = useState<TerminalConfig>(DEFAULT_TERMINAL_CONFIG)
@@ -954,6 +954,8 @@ export const App: React.FC = () => {
         <SettingsView
           visible={activeView === 'settings'}
           config={config}
+          contextWindow={contextWindow}
+          activities={activities}
           shells={shells}
           platform={platform}
           daemonVersion={daemonVersion}

@@ -1732,7 +1732,7 @@ export interface McpClientInfo {
   version?: string
 }
 
-const MCP_VERSION_FOR_STATS = '1.2.1'
+const MCP_VERSION_FOR_STATS = '1.2.2'
 const STATS_QUOTA_FAST_TIMEOUT_MS = 2_500
 
 /**
